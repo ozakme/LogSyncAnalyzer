@@ -1,0 +1,87 @@
+<Window x:Class="LogSyncAnalyzer.Windows.TimePickerWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Saat Seçici" Height="200" Width="260"
+        WindowStartupLocation="CenterOwner"
+        ResizeMode="NoResize"
+        ShowInTaskbar="False"
+        Background="{DynamicResource BackgroundDarkBrush}"
+        Foreground="{DynamicResource TextPrimaryBrush}">
+
+    <Window.Resources>
+        <Style x:Key="SpinButton" TargetType="Button">
+            <Setter Property="Width" Value="50"/>
+            <Setter Property="Height" Value="24"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="FontWeight" Value="Bold"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+        </Style>
+        <Style x:Key="TimeDigit" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="32"/>
+            <Setter Property="FontWeight" Value="Bold"/>
+            <Setter Property="FontFamily" Value="{DynamicResource MonoFont}"/>
+            <Setter Property="HorizontalAlignment" Value="Center"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+        </Style>
+        <Style x:Key="TimeLabel" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="9"/>
+            <Setter Property="HorizontalAlignment" Value="Center"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}"/>
+            <Setter Property="Margin" Value="0,2,0,0"/>
+        </Style>
+        <Style x:Key="TimeSeparator" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="28"/>
+            <Setter Property="FontWeight" Value="Bold"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}"/>
+            <Setter Property="Margin" Value="4,0"/>
+        </Style>
+    </Window.Resources>
+
+    <Grid Margin="15">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- Saat Seçici Alanı -->
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+            <!-- SAAT -->
+            <StackPanel>
+                <Button Content="▲" Style="{StaticResource SpinButton}" Click="HourUp_Click"/>
+                <TextBlock x:Name="TxtHour" Text="00" Style="{StaticResource TimeDigit}"/>
+                <Button Content="▼" Style="{StaticResource SpinButton}" Click="HourDown_Click"/>
+                <TextBlock Text="Saat" Style="{StaticResource TimeLabel}"/>
+            </StackPanel>
+
+            <TextBlock Text=":" Style="{StaticResource TimeSeparator}"/>
+
+            <!-- DAKİKA -->
+            <StackPanel>
+                <Button Content="▲" Style="{StaticResource SpinButton}" Click="MinuteUp_Click"/>
+                <TextBlock x:Name="TxtMinute" Text="00" Style="{StaticResource TimeDigit}"/>
+                <Button Content="▼" Style="{StaticResource SpinButton}" Click="MinuteDown_Click"/>
+                <TextBlock Text="Dakika" Style="{StaticResource TimeLabel}"/>
+            </StackPanel>
+
+            <TextBlock Text=":" Style="{StaticResource TimeSeparator}"/>
+
+            <!-- SANİYE -->
+            <StackPanel>
+                <Button Content="▲" Style="{StaticResource SpinButton}" Click="SecondUp_Click"/>
+                <TextBlock x:Name="TxtSecond" Text="00" Style="{StaticResource TimeDigit}"/>
+                <Button Content="▼" Style="{StaticResource SpinButton}" Click="SecondDown_Click"/>
+                <TextBlock Text="Saniye" Style="{StaticResource TimeLabel}"/>
+            </StackPanel>
+        </StackPanel>
+
+        <!-- Butonlar -->
+        <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,10,0,0">
+            <Button Content="İptal" Width="70" Height="26" Margin="0,0,10,0" Style="{DynamicResource SecondaryButton}" Click="BtnCancel_Click"/>
+            <Button Content="Uygula" Width="70" Height="26" Style="{DynamicResource PrimaryButton}" Click="BtnOk_Click"/>
+        </StackPanel>
+    </Grid>
+</Window>

@@ -1,0 +1,21 @@
+# Build folders
+bin/
+obj/
+
+# Test data and output logs
+test_data/
+tests/*/bin/
+tests/*/obj/
+tests/*/TestResults/
+*.log
+*.svclog
+*.out
+build_log*.txt
+
+# IDE
+.vs/
+*.user
+*.suo
+
+# Other
+.DS_Store
