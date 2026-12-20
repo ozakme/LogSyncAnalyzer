@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk.Razor">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <!-- WebView2 composition kontrolü Windows SDK projeksiyonuna ihtiyaç duyar. -->
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
+    <UseWPF>true</UseWPF>
+    <RootNamespace>LogSync.App</RootNamespace>
+    <AssemblyName>LogSyncAnalyzer</AssemblyName>
+    <ApplicationIcon>Assets\logo.ico</ApplicationIcon>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Components.WebView.Wpf" Version="10.0.130" />
+    <!-- WebView paketi 10.0.0 sürümünü getiriyor; bilinen açık (GHSA-rqwp-67g9-2w53) için yamalı sürüme sabitlendi. -->
+    <PackageReference Include="Microsoft.Extensions.Validation" Version="10.0.16" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\LogSync.Core\LogSync.Core.csproj" />
+    <ProjectReference Include="..\LogSync.Parsing\LogSync.Parsing.csproj" />
+    <ProjectReference Include="..\LogSync.Analysis\LogSync.Analysis.csproj" />
+    <ProjectReference Include="..\LogSync.Storage\LogSync.Storage.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Resource Include="Assets\logo.ico" />
+  </ItemGroup>
+
+</Project>

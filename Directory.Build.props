@@ -1,0 +1,12 @@
+<Project>
+  <!-- v5 projelerinin ortak ayarları. Eski src/LogSyncAnalyzer kendi değerleriyle bunları ezer. -->
+  <PropertyGroup>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Deterministic>true</Deterministic>
+    <Version>5.0.0-alpha</Version>
+    <Company>LogSync</Company>
+    <Product>LogSync Analyzer</Product>
+  </PropertyGroup>
+</Project>

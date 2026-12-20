@@ -1,0 +1,51 @@
+:root {
+    --bg: #0d1117;
+    --surface: #161b22;
+    --border: #30363d;
+    --text: #e6edf3;
+    --muted: #8b949e;
+    --accent: #58a6ff;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+    margin: 0;
+    height: 100%;
+    background: var(--bg);
+    color: var(--text);
+    font-family: "Segoe UI", system-ui, sans-serif;
+    font-size: 14px;
+}
+
+.shell { display: flex; flex-direction: column; height: 100vh; }
+
+.topbar {
+    display: flex;
+    align-items: baseline;
+    gap: 12px;
+    padding: 10px 16px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+}
+
+.brand { font-weight: 600; font-size: 15px; }
+.version { color: var(--muted); font-size: 12px; }
+
+.content { flex: 1; overflow: auto; padding: 24px; }
+
+.placeholder h1 { font-size: 20px; font-weight: 600; margin: 0 0 8px; }
+.placeholder p { color: var(--muted); margin: 0; }
+
+#blazor-error-ui {
+    display: none;
+    position: fixed;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    padding: 10px 16px;
+    background: #5a1d1d;
+    color: var(--text);
+}
+
+#blazor-error-ui .dismiss { float: right; cursor: pointer; }

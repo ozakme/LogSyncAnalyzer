@@ -16,8 +16,9 @@ tests/*/TestResults/
 build_log*.txt
 
 # Gerçek log örnekleri (kişisel veri içerebilir) — sadece lokalde kalır.
-# tests/ kökündeki tüm dosyalar; alt klasörlerdeki test projeleri etkilenmez.
-tests/*.*
+# tests/ kökündeki dosyalar yok sayılır; alt klasörler (test projeleri) izlenir.
+/tests/*
+!/tests/*/
 
 # Publish çıktıları (exe/zip)
 publish/
@@ -29,3 +30,6 @@ publish/
 
 # Other
 .DS_Store
+
+# Yerel araç çıktıları
+.ai/
