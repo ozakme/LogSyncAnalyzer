@@ -33,3 +33,4 @@ publish/
 
 # Yerel araç çıktıları
 .ai/
+.claude/
