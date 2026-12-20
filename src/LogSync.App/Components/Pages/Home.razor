@@ -66,6 +66,8 @@
             _ref = DotNetObjectReference.Create(this);
             await JS.InvokeVoidAsync("logsync.registerShortcuts", _ref);
             await ApplyThemeAsync();
+            var startupFiles = Environment.GetCommandLineArgs().Skip(1).Where(System.IO.File.Exists).ToList();
+            if (startupFiles.Count > 0) Enqueue(startupFiles);
         }
     }
 
