@@ -25,8 +25,17 @@ public sealed record LogEntry
     public LogLevel Level { get; init; } = LogLevel.Info;
     public LogDirection Direction { get; init; } = LogDirection.None;
 
+    /// <summary>Kaynak biçimi: svclog, dbxml, xml, json, logcat, okhttp, apitest, charles, weblogic, text.</summary>
+    public string Format { get; init; } = "text";
+
     public string Summary { get; init; } = string.Empty;
+
+    /// <summary>
+    /// Ham gövde. Parser doldurur; uygulama katmanı gövdeyi <see cref="Abstractions.ILogRepository"/>'ye
+    /// taşıyıp bellekteki kopyayı boşaltabilir (o durumda <see cref="BodyLength"/> korunur).
+    /// </summary>
     public string Body { get; init; } = string.Empty;
+    public int BodyLength { get; init; }
 
     public string? Endpoint { get; init; }
     public string? Operation { get; init; }

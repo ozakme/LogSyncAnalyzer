@@ -1,6 +1,6 @@
 using LogSync.Core.Models;
 
-namespace LogSync.Tests;
+namespace LogSync.Analysis.Tests;
 
 public class LogExchangeTests
 {
