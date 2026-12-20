@@ -188,7 +188,11 @@ namespace LogSyncAnalyzer.Parsers
             {
                 if (prop.ValueKind == JsonValueKind.String)
                 {
-                    if (DateTime.TryParse(prop.GetString(), out var parsed))
+                    if (DateTime.TryParse(
+                            prop.GetString(),
+                            System.Globalization.CultureInfo.InvariantCulture,
+                            System.Globalization.DateTimeStyles.RoundtripKind,
+                            out var parsed))
                         return parsed;
                 }
             }

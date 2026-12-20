@@ -6,49 +6,6 @@ using LogSyncAnalyzer.Core.Enums;
 namespace LogSyncAnalyzer.Converters
 {
     /// <summary>
-    /// LogLevel ve LogType'a göre DataGrid satır arka plan rengini belirler.
-    /// Error → Kırmızı, Warning → Turuncu, Request → Mavi, Response → Yeşil
-    /// </summary>
-    public class LogRowColorConverter : IMultiValueConverter
-    {
-        // Statik fırçalar — her satır için yeni nesne oluşturmayı önler
-        private static readonly SolidColorBrush ErrorBrush = new(Color.FromRgb(0x2D, 0x12, 0x15));
-        private static readonly SolidColorBrush WarningBrush = new(Color.FromRgb(0x2D, 0x24, 0x15));
-        private static readonly SolidColorBrush RequestBrush = new(Color.FromRgb(0x0D, 0x1A, 0x2D));
-        private static readonly SolidColorBrush ResponseBrush = new(Color.FromRgb(0x0D, 0x2D, 0x1A));
-        private static readonly SolidColorBrush TransparentBrush = Brushes.Transparent;
-
-        static LogRowColorConverter()
-        {
-            ErrorBrush.Freeze();
-            WarningBrush.Freeze();
-            RequestBrush.Freeze();
-            ResponseBrush.Freeze();
-        }
-
-        public object Convert(object[] values, Type targetType, object parameter, CultureInfo culture)
-        {
-            if (values.Length >= 2 && values[0] is LogLevel level && values[1] is LogType type)
-            {
-                // Önce seviye bazlı renklendirme (Error/Warning önceliklidir)
-                if (level == LogLevel.Error || level == LogLevel.Fatal) return ErrorBrush;
-                if (level == LogLevel.Warning) return WarningBrush;
-
-                // Sonra tip bazlı renklendirme
-                if (type == LogType.Request) return RequestBrush;
-                if (type == LogType.Response) return ResponseBrush;
-            }
-
-            return TransparentBrush;
-        }
-
-        public object[] ConvertBack(object value, Type[] targetTypes, object parameter, CultureInfo culture)
-        {
-            throw new NotSupportedException();
-        }
-    }
-
-    /// <summary>
     /// LogLevel'a göre seviye etiketinin metin rengini belirler.
     /// </summary>
     public class LogLevelColorConverter : IValueConverter

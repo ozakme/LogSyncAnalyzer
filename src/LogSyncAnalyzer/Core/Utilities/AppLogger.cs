@@ -45,16 +45,22 @@ namespace LogSyncAnalyzer.Core.Utilities
             Log("ERROR", fullMessage);
         }
 
+        // GVN2: File.AppendAllText thread-safe değil. Birden fazla thread'in
+        // aynı anda yazmasını engellemek için kilit kullanıyoruz.
+        private static readonly object _writeLock = new();
+
         private static void Log(string level, string message)
         {
             try
             {
                 string logLine = $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] [{level}] {message}{Environment.NewLine}";
-                File.AppendAllText(LogFilePath, logLine);
+                lock (_writeLock)
+                {
+                    File.AppendAllText(LogFilePath, logLine);
+                }
             }
             catch (Exception ex)
             {
-                // Fallback (sadece debug modda görebilmek için)
                 System.Diagnostics.Debug.WriteLine($"AppLogger Log Write Error: {ex.Message} - Original message: {message}");
             }
         }

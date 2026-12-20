@@ -76,7 +76,11 @@ namespace LogSyncAnalyzer.Parsers
                     }
 
                     // Yeni logu başlat
-                    DateTime.TryParse(match.Groups["Timestamp"].Value, out DateTime timestamp);
+                    DateTime.TryParse(
+                        match.Groups["Timestamp"].Value,
+                        System.Globalization.CultureInfo.InvariantCulture,
+                        System.Globalization.DateTimeStyles.AssumeLocal,
+                        out DateTime timestamp);
                     LogLevel level = ParseLevel(match.Groups["Level"].Value);
                     string thread = match.Groups["Thread"].Value.Trim();
                     string identifiersRaw = match.Groups["Identifiers"].Value.Trim();

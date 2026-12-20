@@ -45,6 +45,25 @@ namespace LogSyncAnalyzer.Windows
         private void SecondUp_Click(object sender, RoutedEventArgs e) { _second = (_second + 1) % 60; UpdateDisplay(); }
         private void SecondDown_Click(object sender, RoutedEventArgs e) { _second = (_second - 1 + 60) % 60; UpdateDisplay(); }
 
+        private void TimeTextBox_PreviewTextInput(object sender, System.Windows.Input.TextCompositionEventArgs e)
+        {
+            e.Handled = !int.TryParse(e.Text, out _);
+        }
+
+        private void TimeTextBox_LostFocus(object sender, RoutedEventArgs e)
+        {
+            if (sender is System.Windows.Controls.TextBox txt)
+            {
+                if (int.TryParse(txt.Text, out int val))
+                {
+                    if (txt.Name == "TxtHour") _hour = Math.Max(0, Math.Min(val, 23));
+                    else if (txt.Name == "TxtMinute") _minute = Math.Max(0, Math.Min(val, 59));
+                    else if (txt.Name == "TxtSecond") _second = Math.Max(0, Math.Min(val, 59));
+                }
+                UpdateDisplay();
+            }
+        }
+
         private void BtnOk_Click(object sender, RoutedEventArgs e)
         {
             SelectedTime = $"{_hour:D2}:{_minute:D2}:{_second:D2}";

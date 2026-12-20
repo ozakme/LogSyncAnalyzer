@@ -12,6 +12,11 @@ namespace LogSyncAnalyzer.ViewModels
         private readonly CorrelationEngine _correlationEngine;
         private readonly List<LogEntry> _allCollectedLogs = new();
 
+        // GVN3: Bellek güvenlik limiti. Bu sayı aşılırsa yeni chunk'lar
+        // kabul edilmez; kullanıcıya dosyayı temizleyip tekrar denemesi önerilir.
+        private const int MaxCollectedLogs = 2_000_000;
+        private bool _memoryLimitWarned;
+
         // ═══════════════════════════════════════════════
         //        DİNAMİK ARAMA KRİTERLERİ (OR mantığı)
         // ═══════════════════════════════════════════════
@@ -93,6 +98,22 @@ namespace LogSyncAnalyzer.ViewModels
 
         private TimeSpan StartTimeSpan => ParseTimeText(_startTimeText) ?? TimeSpan.Zero;
         private TimeSpan EndTimeSpan => ParseTimeText(_endTimeText) ?? new TimeSpan(23, 59, 59);
+
+        // UX4: Tarih aralığı filtresi. Null ise o yön kısıtlanmaz.
+        // Kullanıcı tek yönlü (yalnız başlangıç ya da yalnız bitiş) aralık da verebilir.
+        private DateTime? _startDateFilter;
+        public DateTime? StartDateFilter
+        {
+            get => _startDateFilter;
+            set { if (SetProperty(ref _startDateFilter, value)) DebounceFilter(); }
+        }
+
+        private DateTime? _endDateFilter;
+        public DateTime? EndDateFilter
+        {
+            get => _endDateFilter;
+            set { if (SetProperty(ref _endDateFilter, value)) DebounceFilter(); }
+        }
 
         private static TimeSpan? ParseTimeText(string text)
         {
@@ -181,13 +202,6 @@ namespace LogSyncAnalyzer.ViewModels
             }
         }
 
-        private bool _isSyncScrollEnabled = false;
-        public bool IsSyncScrollEnabled
-        {
-            get => _isSyncScrollEnabled;
-            set => SetProperty(ref _isSyncScrollEnabled, value);
-        }
-
         private LogEntry? _selectedLog;
         public LogEntry? SelectedLog
         {
@@ -205,6 +219,25 @@ namespace LogSyncAnalyzer.ViewModels
         public string SelectedLogPayload => _selectedLog?.Message ?? string.Empty;
         public bool HasSelectedLog => _selectedLog != null;
 
+        private int _compareSelectionCount;
+        public int CompareSelectionCount
+        {
+            get => _compareSelectionCount;
+            set
+            {
+                if (SetProperty(ref _compareSelectionCount, value))
+                {
+                    OnPropertyChanged(nameof(CompareButtonText));
+                }
+            }
+        }
+
+        public string CompareButtonText => CompareSelectionCount == 2
+            ? "⚖ Karşılaştır"
+            : CompareSelectionCount > 0
+                ? $"⚖ Karşılaştır ({CompareSelectionCount}/2)"
+                : "⚖ Karşılaştırmak İçin Seç";
+
         private string _statusMessage = "Hazır. Log dosyalarını sürükleyip bırakın.";
         public string StatusMessage
         {
@@ -216,7 +249,14 @@ namespace LogSyncAnalyzer.ViewModels
         public bool IsLoading
         {
             get => _isLoading;
-            set => SetProperty(ref _isLoading, value);
+            set
+            {
+                if (SetProperty(ref _isLoading, value))
+                {
+                    OnPropertyChanged(nameof(CanCancelParsing));
+                    System.Windows.Input.CommandManager.InvalidateRequerySuggested();
+                }
+            }
         }
 
         private int _parsingProgress;
@@ -225,6 +265,17 @@ namespace LogSyncAnalyzer.ViewModels
             get => _parsingProgress;
             set => SetProperty(ref _parsingProgress, value);
         }
+
+        // UX2: Parse işini iptal etmek için CancellationTokenSource.
+        // MainWindow, parse başlamadan önce yeni bir token alır; iptal tuşu bu token'ı tetikler.
+        public System.Threading.CancellationTokenSource? ParseCts { get; set; }
+        public bool CanCancelParsing => IsLoading;
+
+        public System.Windows.Input.ICommand CancelParseCommand => new RelayCommand(_ =>
+        {
+            try { ParseCts?.Cancel(); StatusMessage = "İptal ediliyor..."; }
+            catch { }
+        }, _ => IsLoading && ParseCts != null && !ParseCts.IsCancellationRequested);
 
         private int _totalLogCount;
         public int TotalLogCount
@@ -269,7 +320,7 @@ namespace LogSyncAnalyzer.ViewModels
         //          TEMA & AYAR (Theme & Settings)
         // ═══════════════════════════════════════════════
 
-        private string _selectedTheme = "Dark";
+        private string _selectedTheme = Core.Enums.SettingKeys.Theme.Dark;
         public string SelectedTheme
         {
             get => _selectedTheme;
@@ -283,9 +334,9 @@ namespace LogSyncAnalyzer.ViewModels
             }
         }
 
-        public List<string> AvailableThemes { get; } = new() { "Dark", "Light" };
+        public List<string> AvailableThemes { get; } = new() { Core.Enums.SettingKeys.Theme.Dark, Core.Enums.SettingKeys.Theme.Light };
 
-        private string _detailPanelPosition = "Right";
+        private string _detailPanelPosition = Core.Enums.SettingKeys.Position.Right;
         public string DetailPanelPosition
         {
             get => _detailPanelPosition;
@@ -300,12 +351,12 @@ namespace LogSyncAnalyzer.ViewModels
             }
         }
 
-        public bool IsDetailRight => DetailPanelPosition == "Right";
-        public bool IsDetailBottom => DetailPanelPosition == "Bottom";
+        public bool IsDetailRight => DetailPanelPosition == Core.Enums.SettingKeys.Position.Right;
+        public bool IsDetailBottom => DetailPanelPosition == Core.Enums.SettingKeys.Position.Bottom;
 
-        public List<string> DetailPanelPositions { get; } = new() { "Right", "Bottom" };
+        public List<string> DetailPanelPositions { get; } = new() { Core.Enums.SettingKeys.Position.Right, Core.Enums.SettingKeys.Position.Bottom };
 
-        private string _syntaxHighlightMode = "Auto";
+        private string _syntaxHighlightMode = Core.Enums.SettingKeys.Syntax.Auto;
         public string SyntaxHighlightMode
         {
             get => _syntaxHighlightMode;
@@ -316,7 +367,13 @@ namespace LogSyncAnalyzer.ViewModels
             }
         }
 
-        public List<string> SyntaxModes { get; } = new() { "Auto", "XML", "JSON", "Plain" };
+        public List<string> SyntaxModes { get; } = new()
+        {
+            Core.Enums.SettingKeys.Syntax.Auto,
+            Core.Enums.SettingKeys.Syntax.Xml,
+            Core.Enums.SettingKeys.Syntax.Json,
+            Core.Enums.SettingKeys.Syntax.None
+        };
 
         // ═══════════════════════════════════════════════
         //          PROFİL YÖNETİMİ
@@ -331,7 +388,7 @@ namespace LogSyncAnalyzer.ViewModels
             set => SetProperty(ref _profileNames, value);
         }
 
-        private string _selectedProfileName = "Varsayilan";
+        private string _selectedProfileName = Core.Enums.SettingKeys.Profile.Default;
         public string SelectedProfileName
         {
             get => _selectedProfileName;
@@ -419,9 +476,26 @@ namespace LogSyncAnalyzer.ViewModels
             if (app == null) return;
 
             var mergedDicts = app.Resources.MergedDictionaries;
-            mergedDicts.Clear();
 
-            string themeFile = themeName == "Light" ? "Themes/LightTheme.xaml" : "Themes/DarkTheme.xaml";
+            string themeFile = themeName == Core.Enums.SettingKeys.Theme.Light
+                ? "Themes/LightTheme.xaml"
+                : "Themes/DarkTheme.xaml";
+
+            // TC3/PERF6: Tüm merged dictionary'leri silmek yerine sadece tema
+            // kaynaklarını kaldırıp yeni temayı ekliyoruz. Böylece 3rd-party
+            // kontrollerin stilleri ve başka merged kaynaklar korunur ve
+            // tema değişimi sırasındaki flash minimize olur.
+            for (int i = mergedDicts.Count - 1; i >= 0; i--)
+            {
+                var src = mergedDicts[i].Source?.OriginalString;
+                if (!string.IsNullOrEmpty(src) &&
+                    (src.Contains("Themes/DarkTheme.xaml", StringComparison.OrdinalIgnoreCase) ||
+                     src.Contains("Themes/LightTheme.xaml", StringComparison.OrdinalIgnoreCase)))
+                {
+                    mergedDicts.RemoveAt(i);
+                }
+            }
+
             mergedDicts.Add(new System.Windows.ResourceDictionary
             {
                 Source = new Uri(themeFile, UriKind.Relative)
@@ -435,7 +509,7 @@ namespace LogSyncAnalyzer.ViewModels
                 Theme = SelectedTheme,
                 DetailPanelPosition = DetailPanelPosition,
                 SyntaxHighlightMode = SyntaxHighlightMode,
-                ActiveProfile = SelectedProfileName ?? "Varsayilan"
+                ActiveProfile = SelectedProfileName ?? Core.Enums.SettingKeys.Profile.Default
             };
             SettingsManager.Save(settings);
         }
@@ -477,7 +551,25 @@ namespace LogSyncAnalyzer.ViewModels
         public ICommand DeleteProfileCommand { get; }
         public ICommand ResetStartTimeCommand { get; }
         public ICommand ResetEndTimeCommand { get; }
+        public ICommand ResetDateRangeCommand { get; }
+        public ICommand ResetAllFiltersCommand { get; }
         public ICommand CloseSplitCommand { get; }
+        public ICommand ExportTxtCommand { get; }
+        public ICommand ExportCsvCommand { get; }
+        public ICommand ExportXlsxCommand { get; }
+        /// <summary>
+        /// Kullanıcıya kapsam/seviye/format seçenekleri sunan diyalog tabanlı
+        /// export komutu. UI'da tek butonla tetiklenmesi önerilir.
+        /// </summary>
+        public ICommand ExportCommand { get; }
+        public ICommand OpenCompareCommand { get; }
+
+        /// <summary>
+        /// UI tarafında kullanıcının aktif olarak seçtiği satırları sağlayan delegate.
+        /// MainWindow, view yüklenir yüklenmez bu delegate'i set eder.
+        /// Seçim yoksa boş/null döner ve export o zaman görünen tüm listeyi kullanır.
+        /// </summary>
+        public Func<IEnumerable<LogEntry>>? GetSelectedLogsProvider { get; set; }
 
         // ═══════════════════════════════════════════════
         //                 CONSTRUCTOR
@@ -497,10 +589,10 @@ namespace LogSyncAnalyzer.ViewModels
             ResetSettingsCommand = new RelayCommand(_ =>
             {
                 SettingsManager.Reset();
-                SelectedTheme = "Dark";
-                DetailPanelPosition = "Right";
-                SyntaxHighlightMode = "Auto";
-                SelectedProfileName = "Varsayilan";
+                SelectedTheme = Core.Enums.SettingKeys.Theme.Dark;
+                DetailPanelPosition = Core.Enums.SettingKeys.Position.Right;
+                SyntaxHighlightMode = Core.Enums.SettingKeys.Syntax.Auto;
+                SelectedProfileName = Core.Enums.SettingKeys.Profile.Default;
                 StatusMessage = "Mevcut profil ayarları varsayılana döndürüldü (Ana profiller korundu).";
             });
             SaveProfileCommand = new RelayCommand(_ =>
@@ -512,12 +604,15 @@ namespace LogSyncAnalyzer.ViewModels
             DeleteProfileCommand = new RelayCommand(_ =>
             {
                 var existing = _profileStore.Profiles.FirstOrDefault(p => p.Name == SelectedProfileName);
-                if (existing != null && SelectedProfileName != "Varsayilan" && SelectedProfileName != "Aydinlik" && SelectedProfileName != "Analiz Modu")
+                if (existing != null &&
+                    SelectedProfileName != Core.Enums.SettingKeys.Profile.Default &&
+                    SelectedProfileName != Core.Enums.SettingKeys.Profile.Light &&
+                    SelectedProfileName != Core.Enums.SettingKeys.Profile.Analyze)
                 {
                     _profileStore.Profiles.Remove(existing);
                     SettingsManager.SaveProfiles(_profileStore);
                     RefreshProfileNames();
-                    SelectedProfileName = "Varsayilan";
+                    SelectedProfileName = Core.Enums.SettingKeys.Profile.Default;
                     StatusMessage = "Profil silindi.";
                 }
                 else
@@ -535,7 +630,304 @@ namespace LogSyncAnalyzer.ViewModels
             {
                 EndTimeText = "23:59:59";
             });
+            ResetDateRangeCommand = new RelayCommand(_ =>
+            {
+                StartDateFilter = null;
+                EndDateFilter = null;
+            });
+            ResetAllFiltersCommand = new RelayCommand(_ =>
+            {
+                StartTimeText = "00:00:00";
+                EndTimeText = "23:59:59";
+                StartDateFilter = null;
+                EndDateFilter = null;
+                SearchKeywords.Clear();
+                ExcludeKeywords.Clear();
+                FilterInfo = true;
+                FilterWarning = true;
+                FilterError = true;
+                ShowOnlyMatches = false;
+                StatusMessage = "Tüm filtreler temizlendi.";
+                DebounceFilter();
+            });
             CloseSplitCommand = new RelayCommand(p => ExecuteCloseSplit(p as string ?? string.Empty));
+
+            // Geriye dönük uyumluluk: eski format-spesifik komutlar artık hepsi
+            // aynı diyaloğu açıp ön-seçili formatla başlatır.
+            ExportTxtCommand = new RelayCommand(_ => ShowExportDialog("txt"), _ => HasAnyLogsToExport());
+            ExportCsvCommand = new RelayCommand(_ => ShowExportDialog("csv"), _ => HasAnyLogsToExport());
+            ExportXlsxCommand = new RelayCommand(_ => ShowExportDialog("xlsx"), _ => HasAnyLogsToExport());
+            ExportCommand = new RelayCommand(_ => ShowExportDialog(null), _ => HasAnyLogsToExport());
+            OpenCompareCommand = new RelayCommand(_ => ExecuteOpenCompare());
+        }
+
+        // ═══════════════════════════════════════════════
+        //           EXPORT & COMPARE
+        // ═══════════════════════════════════════════════
+
+        private bool HasAnyLogsToExport()
+        {
+            return DisplayedLogs.Count > 0
+                || SplitLogList1.Count > 0 || SplitLogList2.Count > 0
+                || SplitLogList3.Count > 0 || SplitLogList4.Count > 0;
+        }
+
+        /// <summary>
+        /// Verilen kapsama göre ham satır listesini döner (seviye filtresi uygulanmadan).
+        /// </summary>
+        private List<LogEntry> GetLogsByScope(Core.Enums.ExportScope scope)
+        {
+            switch (scope)
+            {
+                case Core.Enums.ExportScope.SelectedRows:
+                    return GetSelectedLogsProvider?.Invoke().OrderBy(l => l.Timestamp).ToList()
+                           ?? new List<LogEntry>();
+
+                case Core.Enums.ExportScope.AllLoaded:
+                    return _allCollectedLogs.OrderBy(l => l.Timestamp).ToList();
+
+                case Core.Enums.ExportScope.DisplayedAll:
+                default:
+                    if (IsSplitView)
+                    {
+                        return SplitLogList1
+                            .Concat(SplitLogList2)
+                            .Concat(SplitLogList3)
+                            .Concat(SplitLogList4)
+                            .OrderBy(l => l.Timestamp)
+                            .ToList();
+                    }
+                    return DisplayedLogs.ToList();
+            }
+        }
+
+        /// <summary>
+        /// Log listesine seviye filtresini uygular.
+        /// </summary>
+        private static List<LogEntry> ApplyLevelFilter(List<LogEntry> logs, Core.Enums.ExportLevelFilter filter)
+        {
+            if (filter == Core.Enums.ExportLevelFilter.All) return logs;
+
+            return filter switch
+            {
+                Core.Enums.ExportLevelFilter.ErrorsOnly => logs
+                    .Where(l => l.Level == Core.Enums.LogLevel.Error || l.Level == Core.Enums.LogLevel.Fatal)
+                    .ToList(),
+                Core.Enums.ExportLevelFilter.WarningsAndErrors => logs
+                    .Where(l => l.Level == Core.Enums.LogLevel.Warning
+                             || l.Level == Core.Enums.LogLevel.Error
+                             || l.Level == Core.Enums.LogLevel.Fatal)
+                    .ToList(),
+                _ => logs
+            };
+        }
+
+        /// <summary>
+        /// UI tarafındaki ExportOptionsWindow'u açmak için kullanılan delegate.
+        /// MainWindow, view yüklenir yüklenmez bu delegate'i set eder.
+        /// Dönen tuple null ise kullanıcı iptal etmiştir.
+        /// </summary>
+        public Func<int, int, int, (Core.Enums.ExportScope scope, Core.Enums.ExportLevelFilter level, string format)?>? ExportOptionsPrompt { get; set; }
+
+        /// <summary>
+        /// Export diyalogunu açar, kullanıcıdan kapsam/seviye/format alır ve export'u gerçekleştirir.
+        /// <paramref name="preferredFormat"/> verilirse dialog o format önseçili açılır;
+        /// null ise dialog'un kendi default'u (xlsx) kullanılır.
+        /// </summary>
+        private void ShowExportDialog(string? preferredFormat)
+        {
+            if (!HasAnyLogsToExport())
+            {
+                StatusMessage = "⚠️ Dışa aktarılacak log yok.";
+                return;
+            }
+
+            int selectedCount = GetSelectedLogsProvider?.Invoke().Count() ?? 0;
+            int displayedCount = IsSplitView
+                ? (SplitLogList1.Count + SplitLogList2.Count + SplitLogList3.Count + SplitLogList4.Count)
+                : DisplayedLogs.Count;
+            int allCount = _allCollectedLogs.Count;
+
+            if (ExportOptionsPrompt == null)
+            {
+                // UI prompt bağlanmamışsa (örn. test ortamı) güvenli geri dönüş:
+                // Eski davranış — seçim varsa seçiliyi, yoksa görünen listeyi xlsx olarak aktar.
+                var fallbackScope = selectedCount > 0
+                    ? Core.Enums.ExportScope.SelectedRows
+                    : Core.Enums.ExportScope.DisplayedAll;
+                RunExport(fallbackScope, Core.Enums.ExportLevelFilter.All, preferredFormat ?? "xlsx");
+                return;
+            }
+
+            var result = ExportOptionsPrompt(selectedCount, displayedCount, allCount);
+            if (result == null) return; // kullanıcı iptal etti
+
+            var (scope, level, format) = result.Value;
+            if (!string.IsNullOrEmpty(preferredFormat))
+            {
+                // Dialog içinde zaten seçim yapıldı; preferredFormat sadece başlangıç önerisiydi.
+                // (Dialog tarafından set edilmiş olan format'a saygı duyuyoruz.)
+            }
+            RunExport(scope, level, format);
+        }
+
+        private void RunExport(Core.Enums.ExportScope scope, Core.Enums.ExportLevelFilter level, string format)
+        {
+            var logs = ApplyLevelFilter(GetLogsByScope(scope), level);
+            if (logs.Count == 0)
+            {
+                StatusMessage = "⚠️ Seçilen kapsam ve filtreyle eşleşen log bulunamadı.";
+                return;
+            }
+
+            var dialog = new Microsoft.Win32.SaveFileDialog
+            {
+                FileName = $"logsync_export_{DateTime.Now:yyyyMMdd_HHmmss}",
+                AddExtension = true,
+                DefaultExt = format,
+                Filter = format switch
+                {
+                    "txt" => "Metin Dosyası (*.txt)|*.txt",
+                    "csv" => "CSV Dosyası (*.csv)|*.csv",
+                    "xlsx" => "Excel Çalışma Kitabı (*.xlsx)|*.xlsx",
+                    _ => "Tüm Dosyalar (*.*)|*.*"
+                }
+            };
+
+            if (dialog.ShowDialog() != true) return;
+
+            try
+            {
+                switch (format)
+                {
+                    case "txt":
+                        LogExporter.ExportToTxt(logs, dialog.FileName);
+                        break;
+                    case "csv":
+                        LogExporter.ExportToCsv(logs, dialog.FileName);
+                        break;
+                    case "xlsx":
+                        LogExporter.ExportToXlsx(logs, dialog.FileName);
+                        break;
+                }
+
+                string scopeText = scope switch
+                {
+                    Core.Enums.ExportScope.SelectedRows => "seçili",
+                    Core.Enums.ExportScope.AllLoaded => "tüm yüklenmiş",
+                    _ => "görünen"
+                };
+                string levelText = level switch
+                {
+                    Core.Enums.ExportLevelFilter.ErrorsOnly => " (sadece hatalar)",
+                    Core.Enums.ExportLevelFilter.WarningsAndErrors => " (uyarı+hatalar)",
+                    _ => ""
+                };
+
+                StatusMessage = $"✅ {logs.Count} {scopeText} satır{levelText} dışa aktarıldı: {System.IO.Path.GetFileName(dialog.FileName)}";
+                AppLogger.LogInfo($"Export tamamlandı ({format}, scope={scope}, level={level}): {dialog.FileName} — {logs.Count} satır.");
+            }
+            catch (Exception ex)
+            {
+                StatusMessage = $"❌ Export hatası: {ex.Message}";
+                AppLogger.LogError("Export sırasında hata.", ex);
+            }
+        }
+
+        private void ExecuteOpenCompare()
+        {
+            string leftTitle = string.Empty;
+            string rightTitle = string.Empty;
+            try
+            {
+                var selectedLogs = GetSelectedLogsProvider?.Invoke()
+                    .DistinctBy(l => l.Id)
+                    .ToList() ?? new List<LogEntry>();
+
+                CompareSelectionCount = selectedLogs.Count;
+                if (selectedLogs.Count != 2)
+                {
+                    StatusMessage = selectedLogs.Count == 0
+                        ? "Karşılaştırmak için analiz listesinden 2 log satırı seçin."
+                        : $"Karşılaştırma için tam 2 log seçin. Şu an seçili: {selectedLogs.Count}.";
+                    System.Windows.MessageBox.Show(
+                        "Karşılaştırma penceresini açmak için analiz listesinden tam olarak 2 log satırı seçmeniz gerekir.",
+                        "Karşılaştır — Log Seçimi",
+                        System.Windows.MessageBoxButton.OK,
+                        System.Windows.MessageBoxImage.Information);
+                    return;
+                }
+
+                var left = selectedLogs[0];
+                var right = selectedLogs[1];
+                leftTitle = BuildCompareTitle(left);
+                rightTitle = BuildCompareTitle(right);
+                var result = StructuredFileCompareEngine.ComparePayloads(
+                    leftTitle,
+                    GetComparablePayload(left),
+                    rightTitle,
+                    GetComparablePayload(right));
+
+                var window = new Windows.StructuredCompareWindow(result)
+                {
+                    Owner = System.Windows.Application.Current.MainWindow
+                };
+                window.Show();
+                StatusMessage = $"⚖ Seçili 2 log karşılaştırıldı — {result.ChangedCount + result.OnlyLeftCount + result.OnlyRightCount} fark.";
+            }
+            catch (Exception ex)
+            {
+                AppLogger.LogError("Karşılaştırma penceresi açılırken hata", ex);
+                StatusMessage = $"❌ Karşılaştırma hatası: {ex.Message}";
+                string selectedInfo = string.IsNullOrWhiteSpace(leftTitle) || string.IsNullOrWhiteSpace(rightTitle)
+                    ? ""
+                    : $"\n\nSeçilen loglar:\n1) {leftTitle}\n2) {rightTitle}";
+                System.Windows.MessageBox.Show(
+                    $"Karşılaştırma penceresi açılamadı.{selectedInfo}\n\nHata: {ex.Message}",
+                    "Karşılaştır — Hata",
+                    System.Windows.MessageBoxButton.OK,
+                    System.Windows.MessageBoxImage.Error);
+            }
+        }
+
+        public void UpdateCompareSelectionCount(int count)
+        {
+            CompareSelectionCount = count;
+        }
+
+        private static string GetComparablePayload(LogEntry log)
+        {
+            if (LooksStructured(log.Message))
+                return log.Message;
+
+            if (LooksStructured(log.RawData))
+                return log.RawData;
+
+            return !string.IsNullOrWhiteSpace(log.Message)
+                ? log.Message
+                : log.RawData;
+        }
+
+        private static bool LooksStructured(string? text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return false;
+
+            var trimmed = text.Trim();
+            return trimmed.StartsWith("{")
+                || trimmed.StartsWith("[")
+                || trimmed.StartsWith("<")
+                || trimmed.Contains('{')
+                || trimmed.Contains('[')
+                || trimmed.Contains("<?xml", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static string BuildCompareTitle(LogEntry log)
+        {
+            var endpoint = string.IsNullOrWhiteSpace(log.EndpointOrTag) ? log.Summary : log.EndpointOrTag;
+            if (!string.IsNullOrWhiteSpace(endpoint) && endpoint.Length > 60)
+                endpoint = endpoint[..60] + "...";
+
+            return $"{log.SourceFileName} | {log.Timestamp:HH:mm:ss.fff} | {endpoint}";
         }
 
         // ═══════════════════════════════════════════════
@@ -659,6 +1051,9 @@ namespace LogSyncAnalyzer.ViewModels
         /// </summary>
         public void OnFileFilterChanged()
         {
+            // Seçili dosya sayısı değişti: OpenCompareCommand'ın (ve diğerlerinin)
+            // IsEnabled / CanExecute durumunu yeniden değerlendir.
+            System.Windows.Input.CommandManager.InvalidateRequerySuggested();
             ApplyFilter();
         }
 
@@ -695,6 +1090,12 @@ namespace LogSyncAnalyzer.ViewModels
                 baseLogs = baseLogs.Where(l => l.Timestamp.TimeOfDay <= endTs);
             }
 
+            // UX4: Tarih aralığı filtresi. Sadece set edilmişse uygulanır.
+            var sd = _startDateFilter?.Date;
+            var ed = _endDateFilter?.Date;
+            if (sd.HasValue) baseLogs = baseLogs.Where(l => l.Timestamp.Date >= sd.Value);
+            if (ed.HasValue) baseLogs = baseLogs.Where(l => l.Timestamp.Date <= ed.Value);
+
             // Negatif Arama (Hariç Tutulanlar)
             if (ExcludeKeywords.Count > 0)
             {
@@ -702,42 +1103,59 @@ namespace LogSyncAnalyzer.ViewModels
                 baseLogs = baseLogs.Where(l => !excludes.Any(e =>
                     (l.Message != null && l.Message.Contains(e, StringComparison.OrdinalIgnoreCase)) ||
                     (l.Summary != null && l.Summary.Contains(e, StringComparison.OrdinalIgnoreCase)) ||
-                    (l.Endpoint != null && l.Endpoint.Contains(e, StringComparison.OrdinalIgnoreCase))
+                    (l.EndpointOrTag != null && l.EndpointOrTag.Contains(e, StringComparison.OrdinalIgnoreCase))
                 ));
             }
 
 
             // Seviye Filtresi (Error / Warning / Info)
+            // B6 fix: Fatal → FilterError ile birlikte, Debug → FilterInfo ile birlikte.
             if (!FilterError || !FilterWarning || !FilterInfo)
             {
-                baseLogs = baseLogs.Where(l =>
-                {
-                    if (l.Level == Core.Enums.LogLevel.Error && !FilterError) return false;
-                    if (l.Level == Core.Enums.LogLevel.Warning && !FilterWarning) return false;
-                    if (l.Level != Core.Enums.LogLevel.Error && l.Level != Core.Enums.LogLevel.Warning && !FilterInfo) return false;
-                    return true;
-                });
+                baseLogs = baseLogs.Where(l => PassesLevelFilter(l.Level));
             }
 
             return baseLogs.ToList();
+        }
+
+        /// <summary>
+        /// Level filtresinin tek noktadan uygulanan halidir. Hem normal hem
+        /// streaming yolunda aynı semantiği sağlar.
+        /// </summary>
+        private bool PassesLevelFilter(Core.Enums.LogLevel level)
+        {
+            return level switch
+            {
+                Core.Enums.LogLevel.Fatal => FilterError,
+                Core.Enums.LogLevel.Error => FilterError,
+                Core.Enums.LogLevel.Warning => FilterWarning,
+                Core.Enums.LogLevel.Info => FilterInfo,
+                Core.Enums.LogLevel.Debug => FilterInfo,
+                _ => FilterInfo
+            };
         }
 
         // ═══════════════════════════════════════════════
         //              ANALİZ & FİLTRELEME
         // ═══════════════════════════════════════════════
 
+        // ApplyFilter'ın kendi re-entrancy koruması. IsLoading'e bağlı değil;
+        // çünkü parse loop'u da IsLoading=true yapıyor ve o sırada yeni dosya
+        // eklendikçe ApplyFilter çağrılması gerekir.
+        private int _applyFilterRunning;
+
         public void ApplyFilter()
         {
-            // Senkron çağrılar için async versiyonunu başlatıp devam eder.
-            // Bu metoda bağlı Command'lar async RelayCommand'e çevrilirse daha sağlıklı olur.
             _ = ApplyFilterAsync();
         }
 
         public async Task ApplyFilterAsync()
         {
-            if (IsLoading) return; // Zaten çalışıyorsa üst üste binmesin
+            // Aynı anda iki filter çalışmasın. Parse sırasında IsLoading=true
+            // olsa bile burası devam etmeli (B1 fix).
+            if (System.Threading.Interlocked.Exchange(ref _applyFilterRunning, 1) == 1)
+                return;
 
-            IsLoading = true;
             try
             {
                 await Task.Run(() =>
@@ -768,7 +1186,7 @@ namespace LogSyncAnalyzer.ViewModels
             }
             finally
             {
-                IsLoading = false;
+                System.Threading.Interlocked.Exchange(ref _applyFilterRunning, 0);
             }
         }
 
@@ -890,6 +1308,7 @@ namespace LogSyncAnalyzer.ViewModels
             AppLogger.LogInfo("Loglar ve UI durumu temizleniyor.");
             
             _allCollectedLogs.Clear();
+            _memoryLimitWarned = false;
             DisplayedLogs.Clear();
             SplitLogList1.Clear();
             SplitLogList2.Clear();
@@ -906,6 +1325,7 @@ namespace LogSyncAnalyzer.ViewModels
             MessageSearchText = string.Empty;
             TotalLogCount = 0;
             MatchedLogCount = 0;
+            CompareSelectionCount = 0;
 
             SplitFileName1 = "Dosya 1";
             SplitFileName2 = "Dosya 2";
@@ -937,10 +1357,47 @@ namespace LogSyncAnalyzer.ViewModels
             OnPropertyChanged(nameof(StartTimeText));
             _endTimeText = "23:59:59";
             OnPropertyChanged(nameof(EndTimeText));
-            
-            IsSplitView = false;
-            
+
+            // B4 fix: IsSplitView setter'ı ApplyFilter tetikliyor; burada
+            // zaten her şey temizlendi, gereksiz iş yapmasın diye private field'ı setliyoruz.
+            _isSplitView = false;
+            OnPropertyChanged(nameof(IsSplitView));
+
             StatusMessage = "Temizlendi. Yeni analiz için hazır.";
+        }
+
+        /// <summary>
+        /// GVN3: Havuzu MaxCollectedLogs sınırının altında tutar.
+        /// Limit aşılırsa kalan kısım atılır ve kullanıcıya bir kez uyarı verilir.
+        /// </summary>
+        private List<LogEntry> TruncateToLimit(IEnumerable<LogEntry> logs)
+        {
+            var list = logs.ToList();
+            int room = MaxCollectedLogs - _allCollectedLogs.Count;
+
+            if (room <= 0)
+            {
+                if (!_memoryLimitWarned)
+                {
+                    _memoryLimitWarned = true;
+                    StatusMessage = $"⚠ Bellek limiti ({MaxCollectedLogs:N0}) doldu. Yeni loglar atlanıyor. Temizleyip tekrar yükleyin.";
+                    AppLogger.LogWarning($"Memory limit reached: {_allCollectedLogs.Count} logs already collected.");
+                }
+                return new List<LogEntry>();
+            }
+
+            if (list.Count > room)
+            {
+                if (!_memoryLimitWarned)
+                {
+                    _memoryLimitWarned = true;
+                    StatusMessage = $"⚠ {MaxCollectedLogs:N0} log limitine ulaşıldı. Fazlası atlandı.";
+                    AppLogger.LogWarning($"Memory limit cap hit: truncating chunk from {list.Count} to {room}.");
+                }
+                list = list.Take(room).ToList();
+            }
+
+            return list;
         }
 
         /// <summary>
@@ -948,11 +1405,12 @@ namespace LogSyncAnalyzer.ViewModels
         /// </summary>
         public void AddLogsFromFiles(IEnumerable<LogEntry> logs)
         {
-            var logList = logs.ToList();
+            var logList = TruncateToLimit(logs);
+            if (logList.Count == 0) return;
+
             _allCollectedLogs.AddRange(logList);
             TotalLogCount = _allCollectedLogs.Count;
 
-            // Yeni dosyaları file filter listesine ekle
             RegisterNewFiles(logList);
 
             ApplyFilter();
@@ -965,46 +1423,78 @@ namespace LogSyncAnalyzer.ViewModels
         /// </summary>
         public void AddLogsStreaming(IEnumerable<LogEntry> logs)
         {
-            var logList = logs.ToList();
+            var logList = TruncateToLimit(logs);
+            if (logList.Count == 0) return;
+
             _allCollectedLogs.AddRange(logList);
             TotalLogCount = _allCollectedLogs.Count;
 
             RegisterNewFiles(logList);
 
-            // Keyword filtresi yoksa direkt ekle (en yaygın senaryo)
-            var keywords = SearchKeywords.Select(k => k.Value).ToList();
-            var excludes = ExcludeKeywords.Select(k => k.Value).ToList();
+            // PERF5: Array'e bir kere dönüp tekrar dönüşü engelliyoruz.
+            // Keyword'ler yoksa `with { MatchCount = 0 }` allocation'ını da atlıyoruz.
+            var keywordArr = SearchKeywords.Select(k => k.Value).ToArray();
+            var excludeArr = ExcludeKeywords.Select(k => k.Value).ToArray();
             var startTs = StartTimeSpan;
             var endTs = EndTimeSpan;
+            var fullDay = new TimeSpan(23, 59, 59);
+            var sdate = _startDateFilter?.Date;
+            var edate = _endDateFilter?.Date;
+            bool hasKeywords = keywordArr.Length > 0;
+            bool hasExcludes = excludeArr.Length > 0;
+            bool showOnlyMatches = ShowOnlyMatches;
 
-            var toAdd = logList.Where(l =>
+            var toAdd = new List<LogEntry>(logList.Count);
+            foreach (var l in logList)
             {
-                // Seviye filtresi
-                if (l.Level == Core.Enums.LogLevel.Error && !FilterError) return false;
-                if (l.Level == Core.Enums.LogLevel.Warning && !FilterWarning) return false;
-                if (l.Level != Core.Enums.LogLevel.Error && l.Level != Core.Enums.LogLevel.Warning && !FilterInfo) return false;
+                if (!PassesLevelFilter(l.Level)) continue;
 
-                // Saat filtresi
-                if (startTs > TimeSpan.Zero && l.Timestamp.TimeOfDay < startTs) return false;
-                if (endTs < new TimeSpan(23, 59, 59) && l.Timestamp.TimeOfDay > endTs) return false;
+                if (startTs > TimeSpan.Zero && l.Timestamp.TimeOfDay < startTs) continue;
+                if (endTs < fullDay && l.Timestamp.TimeOfDay > endTs) continue;
 
-                // Hariç kelime filtresi
-                if (excludes.Count > 0 && excludes.Any(e =>
-                    (l.Message?.Contains(e, StringComparison.OrdinalIgnoreCase) ?? false) ||
-                    (l.Summary?.Contains(e, StringComparison.OrdinalIgnoreCase) ?? false))) return false;
+                if (sdate.HasValue && l.Timestamp.Date < sdate.Value) continue;
+                if (edate.HasValue && l.Timestamp.Date > edate.Value) continue;
 
-                return true;
-            }).Select(l =>
-            {
-                if (keywords.Count == 0) return l with { MatchCount = 0 };
-                int mc = keywords.Count(kw =>
-                    (l.Message?.Contains(kw, StringComparison.OrdinalIgnoreCase) ?? false) ||
-                    (l.Summary?.Contains(kw, StringComparison.OrdinalIgnoreCase) ?? false) ||
-                    (l.Endpoint?.Contains(kw, StringComparison.OrdinalIgnoreCase) ?? false) ||
-                    l.Identifiers.Values.Any(v => v.Contains(kw, StringComparison.OrdinalIgnoreCase)));
-                if (ShowOnlyMatches && mc == 0) return null;
-                return l with { MatchCount = mc };
-            }).Where(l => l != null).Select(l => l!).ToList();
+                if (hasExcludes)
+                {
+                    bool excluded = false;
+                    for (int i = 0; i < excludeArr.Length; i++)
+                    {
+                        var e = excludeArr[i];
+                        if ((l.Message?.Contains(e, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                            (l.Summary?.Contains(e, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                            (l.EndpointOrTag?.Contains(e, StringComparison.OrdinalIgnoreCase) ?? false))
+                        {
+                            excluded = true;
+                            break;
+                        }
+                    }
+                    if (excluded) continue;
+                }
+
+                if (!hasKeywords)
+                {
+                    // MatchCount zaten 0 → yeni record alloc yapma
+                    toAdd.Add(l);
+                    continue;
+                }
+
+                int mc = 0;
+                for (int i = 0; i < keywordArr.Length; i++)
+                {
+                    var kw = keywordArr[i];
+                    if ((l.Message?.Contains(kw, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                        (l.Summary?.Contains(kw, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                        (l.EndpointOrTag?.Contains(kw, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                        l.Identifiers.Values.Any(v => v.Contains(kw, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        mc++;
+                    }
+                }
+
+                if (showOnlyMatches && mc == 0) continue;
+                toAdd.Add(mc == 0 ? l : l with { MatchCount = mc });
+            }
 
             if (!IsSplitView)
             {
@@ -1020,7 +1510,11 @@ namespace LogSyncAnalyzer.ViewModels
                 SplitLogList4.AddRange(toAdd.Where(l => selectedFiles.Count > 3 && string.Equals(l.SourceFileName, selectedFiles[3], StringComparison.OrdinalIgnoreCase)));
             }
 
-            MatchedLogCount = DisplayedLogs.Count + SplitLogList1.Count + SplitLogList2.Count + SplitLogList3.Count + SplitLogList4.Count;
+            // B3 fix: Split modda DisplayedLogs boştur, non-split modda Split listeleri boştur.
+            // İkisini birden toplamak çifte sayım yapıyordu.
+            MatchedLogCount = IsSplitView
+                ? SplitLogList1.Count + SplitLogList2.Count + SplitLogList3.Count + SplitLogList4.Count
+                : DisplayedLogs.Count;
         }
 
         /// <summary>
@@ -1028,35 +1522,40 @@ namespace LogSyncAnalyzer.ViewModels
         /// </summary>
         private void RegisterNewFiles(List<LogEntry> logList)
         {
-            var newFileNames = logList
-                .Select(l => l.SourceFileName)
-                .Where(f => !string.IsNullOrEmpty(f))
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .Where(f => !LoadedFiles.Any(lf => lf.FileName.Equals(f, StringComparison.OrdinalIgnoreCase)));
+            // PERF1: tek bir gruplama ile hem yeni dosyaları tespit edip
+            // hem de mevcut dosyaların sayısını inkremental olarak artırıyoruz.
+            // Eski hali her chunk'ta tüm _allCollectedLogs'u yeniden tarıyordu.
+            var groupedCounts = logList
+                .Where(l => !string.IsNullOrEmpty(l.SourceFileName))
+                .GroupBy(l => l.SourceFileName, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase);
+
+            var existingByName = LoadedFiles.ToDictionary(
+                f => f.FileName, f => f, StringComparer.OrdinalIgnoreCase);
 
             bool addedNewFiles = false;
-            foreach (var fn in newFileNames)
+            foreach (var kv in groupedCounts)
             {
-                var item = new FileFilterItem
+                if (existingByName.TryGetValue(kv.Key, out var existing))
                 {
-                    FileName = fn,
-                    IsChecked = true,
-                    LogCount = logList.Count(l => l.SourceFileName.Equals(fn, StringComparison.OrdinalIgnoreCase)),
-                    Owner = this
-                };
-                LoadedFiles.Add(item);
-                addedNewFiles = true;
+                    existing.LogCount += kv.Value;
+                }
+                else
+                {
+                    var item = new FileFilterItem
+                    {
+                        FileName = kv.Key,
+                        IsChecked = true,
+                        LogCount = kv.Value,
+                        Owner = this
+                    };
+                    LoadedFiles.Add(item);
+                    addedNewFiles = true;
+                }
             }
 
             if (addedNewFiles)
                 OnPropertyChanged(nameof(HasLoadedFiles));
-
-            // Log count güncelle
-            foreach (var file in LoadedFiles)
-            {
-                file.LogCount = _allCollectedLogs.Count(l =>
-                    l.SourceFileName.Equals(file.FileName, StringComparison.OrdinalIgnoreCase));
-            }
         }
     }
 

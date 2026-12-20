@@ -32,9 +32,24 @@ namespace LogSyncAnalyzer.Core.Models
         public string Message { get; init; } = string.Empty;
 
         /// <summary>
-        /// Eğer logdan bir endpoint çıkarabildiysek (ör: POST /api/login)
+        /// Eğer logdan bir endpoint çıkarabildiysek (ör: POST /api/login).
+        /// HTTP/servis yolları için kullanılır.
         /// </summary>
         public string? Endpoint { get; init; }
+
+        /// <summary>
+        /// Logcat veya benzeri kaynaklardaki "TAG" alanı. Endpoint ile karıştırılmaması
+        /// için ayrı bir alan olarak tutulur. UI tek kolon altında gösterirken
+        /// <see cref="EndpointOrTag"/> aracılığıyla birleşir (TC1).
+        /// </summary>
+        public string? Tag { get; init; }
+
+        /// <summary>
+        /// UI/Export için birleşik alan: Endpoint varsa Endpoint, yoksa Tag.
+        /// Binding tarafında eski "Endpoint" kullanıcılarını kırmamak için
+        /// bu yardımcı kullanılır.
+        /// </summary>
+        public string? EndpointOrTag => !string.IsNullOrEmpty(Endpoint) ? Endpoint : Tag;
 
         /// <summary>
         /// Logun hangi dosyadan geldiği.
@@ -55,8 +70,11 @@ namespace LogSyncAnalyzer.Core.Models
         /// <summary>
         /// Eşleştirme için can alıcı nokta: Bulunan anahtar kelimeler.
         /// Örn: { "TCKN": "12345678901", "GSM": "5551234567" }
+        /// ESK5: record ile uyumlu olsun diye read-only dictionary olarak ifşa
+        /// ediliyor; parser'lar hâlâ Dictionary&lt;string,string&gt; atayabilir.
         /// </summary>
-        public Dictionary<string, string> Identifiers { get; init; } = new();
+        public IReadOnlyDictionary<string, string> Identifiers { get; init; } =
+            new Dictionary<string, string>();
 
         /// <summary>
         /// Arıza takibi için ham veriyi (Raw Data) saklamak her zaman hayat kurtarır.

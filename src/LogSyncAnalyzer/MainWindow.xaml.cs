@@ -1,4 +1,4 @@
-﻿using System.IO;
+using System.IO;
 using System.Windows;
 using System.Windows.Documents;
 using System.Windows.Input;
@@ -20,6 +20,18 @@ namespace LogSyncAnalyzer;
 /// </summary>
 public partial class MainWindow : Window
 {
+    // KOD3: Detay paneli arama vurgulaması için sabit fırçalar.
+    // Static readonly + Freeze ile hem allocation azalır hem thread-safe olur.
+    private static readonly Brush SearchHighlightBrush = CreateFrozenBrush(0xFF, 0xD7, 0x00);
+    private static readonly Brush SearchHighlightForeground = CreateFrozenBrush(0x00, 0x00, 0x00);
+
+    private static Brush CreateFrozenBrush(byte r, byte g, byte b)
+    {
+        var brush = new SolidColorBrush(Color.FromRgb(r, g, b));
+        brush.Freeze();
+        return brush;
+    }
+
     private readonly LogParserFactory _parserFactory = new();
     private DispatcherTimer? _detailSearchTimer;
 
@@ -43,6 +55,61 @@ public partial class MainWindow : Window
                     DebounceDetailSearch(vm.MessageSearchText);
                 }
             };
+
+            // Export için seçili satırları view'dan topla
+            vm.GetSelectedLogsProvider = CollectSelectedLogs;
+
+            // Export diyaloğunu UI katmanında aç; ViewModel'in platforma bağımlı
+            // olmaması için bu köprü MainWindow tarafından kurulur.
+            vm.ExportOptionsPrompt = ShowExportOptionsDialog;
+        }
+    }
+
+    /// <summary>
+    /// ViewModel'den çağrılır. Kullanıcıya kapsam/seviye/format seçtiren modal
+    /// ExportOptionsWindow'u açar. İptal edilirse null döner.
+    /// </summary>
+    private (Core.Enums.ExportScope scope, Core.Enums.ExportLevelFilter level, string format)? ShowExportOptionsDialog(
+        int selectedCount, int displayedCount, int allCount)
+    {
+        var dlg = new ExportOptionsWindow(selectedCount, displayedCount, allCount) { Owner = this };
+        bool ok = dlg.ShowDialog() == true;
+        if (!ok) return null;
+        return (dlg.Scope, dlg.LevelFilter, dlg.Format);
+    }
+
+    /// <summary>
+    /// Aktif tüm DataGrid'lerin SelectedItems'larından LogEntry olanları toplar.
+    /// Split modda hangi grid'ten seçim yapılmışsa oranın satırları döner.
+    /// Seçim yoksa boş liste döner → ViewModel o durumda görünen listeyi kullanır.
+    /// </summary>
+    private IEnumerable<LogEntry> CollectSelectedLogs()
+    {
+        // PERF2: Visual tree'yi her seferinde taramak yerine XAML'daki named
+        // grid'leri doğrudan kullanıyoruz. Ekrandaki tüm log grid'leri burada.
+        var grids = new[]
+        {
+            MainDataGrid, SplitGrid1, SplitGrid2, SplitGrid3, SplitGrid4,
+            BottomMainDataGrid, BottomSplitGrid1, BottomSplitGrid2, BottomSplitGrid3, BottomSplitGrid4
+        };
+
+        var result = new List<LogEntry>();
+        foreach (var grid in grids)
+        {
+            if (grid == null || grid.Visibility != Visibility.Visible) continue;
+            foreach (var item in grid.SelectedItems)
+            {
+                if (item is LogEntry le) result.Add(le);
+            }
+        }
+        return result.DistinctBy(l => l.Id);
+    }
+
+    private void CompareSelection_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (DataContext is MainViewModel vm)
+        {
+            vm.UpdateCompareSelectionCount(CollectSelectedLogs().Count());
         }
     }
 
@@ -56,32 +123,26 @@ public partial class MainWindow : Window
             return;
         }
 
-        List<string>? keywords = null;
-        string syntaxMode = "Auto";
-        string theme = "Dark";
-        if (DataContext is MainViewModel vm)
-        {
-            keywords = vm.SearchKeywords.Select(k => k.Value).ToList();
-            syntaxMode = vm.SyntaxHighlightMode;
-            theme = vm.SelectedTheme;
-        }
+        var vm = DataContext as MainViewModel;
+        var keywords = vm?.SearchKeywords.Select(k => k.Value).ToList();
+        var syntaxMode = vm?.SyntaxHighlightMode ?? Core.Enums.SettingKeys.Syntax.Auto;
+        var theme = vm?.SelectedTheme ?? Core.Enums.SettingKeys.Theme.Dark;
 
-        // Lazy formatlama: parse sırasında ham verileri saklıyoruz, ilk görüntülemede formatlıyoruz
         string displayMessage = PayloadFormatter.Format(log.Message);
 
-        var doc = SyntaxHighlighter.Highlight(displayMessage, keywords, syntaxMode, theme);
-        DetailRichTextBox.Document = doc;
-
-        // Alt panel için de aynı dokümanı oluştur (FlowDocument paylaşılamaz)
-        if (BottomDetailRichTextBox != null)
+        // PERF4: Detay paneli Right veya Bottom'dan yalnızca biri görünür.
+        if (vm?.IsDetailRight == true)
+        {
+            DetailRichTextBox.Document = SyntaxHighlighter.Highlight(displayMessage, keywords, syntaxMode, theme);
+        }
+        if (vm?.IsDetailBottom == true && BottomDetailRichTextBox != null)
         {
             BottomDetailRichTextBox.Document = SyntaxHighlighter.Highlight(displayMessage, keywords, syntaxMode, theme);
         }
 
-        // Eğer aktif bir metin araması varsa, yeni log için de uygula
-        if (DataContext is MainViewModel vm2 && !string.IsNullOrWhiteSpace(vm2.MessageSearchText))
+        if (vm != null && !string.IsNullOrWhiteSpace(vm.MessageSearchText))
         {
-            HighlightSearchInDetail(vm2.MessageSearchText);
+            HighlightSearchInDetail(vm.MessageSearchText);
         }
     }
 
@@ -111,8 +172,9 @@ public partial class MainWindow : Window
             var syntaxMode = vm.SyntaxHighlightMode;
             var theme = vm.SelectedTheme;
 
-            DetailRichTextBox.Document = SyntaxHighlighter.Highlight(vm.SelectedLog.Message, keywords, syntaxMode, theme);
-            if (BottomDetailRichTextBox != null)
+            if (vm.IsDetailRight)
+                DetailRichTextBox.Document = SyntaxHighlighter.Highlight(vm.SelectedLog.Message, keywords, syntaxMode, theme);
+            if (vm.IsDetailBottom && BottomDetailRichTextBox != null)
                 BottomDetailRichTextBox.Document = SyntaxHighlighter.Highlight(vm.SelectedLog.Message, keywords, syntaxMode, theme);
         }
 
@@ -120,15 +182,13 @@ public partial class MainWindow : Window
             return;
 
         string pattern = searchText.Trim();
-        var highlightBrush = new SolidColorBrush(Color.FromRgb(0xFF, 0xD7, 0x00)); // Altın sarısı
-        var highlightForeground = new SolidColorBrush(Color.FromRgb(0x00, 0x00, 0x00)); // Siyah yazı
 
         bool firstMatch = true;
-        HighlightInRichTextBox(DetailRichTextBox, pattern, highlightBrush, highlightForeground, ref firstMatch);
+        HighlightInRichTextBox(DetailRichTextBox, pattern, SearchHighlightBrush, SearchHighlightForeground, ref firstMatch);
 
         firstMatch = true;
         if (BottomDetailRichTextBox != null)
-            HighlightInRichTextBox(BottomDetailRichTextBox, pattern, highlightBrush, highlightForeground, ref firstMatch);
+            HighlightInRichTextBox(BottomDetailRichTextBox, pattern, SearchHighlightBrush, SearchHighlightForeground, ref firstMatch);
     }
 
     private static void HighlightInRichTextBox(System.Windows.Controls.RichTextBox rtb, string pattern, Brush bgBrush, Brush fgBrush, ref bool scrollToFirst)
@@ -159,9 +219,10 @@ public partial class MainWindow : Window
                         {
                             try
                             {
-                                var rect = matchStart.GetCharacterRect(LogicalDirection.Forward);
-                                if (!rect.IsEmpty)
-                                    rtb.ScrollToVerticalOffset(rtb.VerticalOffset + rect.Top - 30);
+                                // B2 fix: rect.Top viewport-relative. VerticalOffset'e
+                                // ekleyip çıkartınca yanlış konuma scroll ediyordu.
+                                // BringIntoView ile WPF'in kendi hesabı kullanılır.
+                                matchStart.Paragraph?.BringIntoView();
                             }
                             catch { }
                             scrollToFirst = false;
@@ -196,6 +257,23 @@ public partial class MainWindow : Window
     /// </summary>
     private async void DropZone_Click(object sender, MouseButtonEventArgs e)
     {
+        await OpenFilesDialogAsync();
+    }
+
+    /// <summary>
+    /// UX3: Ctrl+O kısayolu ile tetiklenir.
+    /// </summary>
+    private async void OpenFiles_Executed(object sender, System.Windows.Input.ExecutedRoutedEventArgs e)
+    {
+        if (DataContext is MainViewModel vm && vm.IsLoading) return;
+        await OpenFilesDialogAsync();
+    }
+
+    /// <summary>
+    /// UX3: Ctrl+O kısayolu için ortak dosya açma akışı. Hem tıklama hem kısayol kullanır.
+    /// </summary>
+    private async System.Threading.Tasks.Task OpenFilesDialogAsync()
+    {
         var dialog = new OpenFileDialog
         {
             Title = "Log Dosyası Seç",
@@ -208,19 +286,26 @@ public partial class MainWindow : Window
         var files = dialog.FileNames;
         if (DataContext is not MainViewModel vm) return;
 
-        var supportedFiles = files
-            .Where(f => LogParserFactory.SupportedExtensions.Contains(
-                Path.GetExtension(f).ToLowerInvariant()))
-            .ToArray();
+        var (supportedFiles, skipped, already) = FilterIncomingFiles(files, vm);
 
         if (supportedFiles.Length == 0)
         {
-            vm.StatusMessage = "Desteklenmeyen dosya formatı. (.txt, .log, .svclog, .json, .xml, .out desteklenir)";
+            if (already.Length > 0)
+                vm.StatusMessage = $"Bu dosya(lar) zaten yüklü: {string.Join(", ", already.Select(Path.GetFileName))}. Önce Temizle'ye basın.";
+            else
+                vm.StatusMessage = "Desteklenmeyen dosya formatı. (.txt, .log, .svclog, .json, .xml, .out desteklenir)";
             return;
         }
 
+        vm.ParseCts?.Dispose();
+        vm.ParseCts = new System.Threading.CancellationTokenSource();
+        var ct = vm.ParseCts.Token;
+
         vm.IsLoading = true;
-        vm.StatusMessage = $"{supportedFiles.Length} dosya parse ediliyor...";
+        if (already.Length > 0)
+            vm.StatusMessage = $"{supportedFiles.Length} yeni dosya işleniyor, {already.Length} dosya zaten yüklüydü.";
+        else
+            vm.StatusMessage = $"{supportedFiles.Length} dosya parse ediliyor...";
 
         try
         {
@@ -229,12 +314,14 @@ public partial class MainWindow : Window
 
             foreach (var filePath in supportedFiles)
             {
+                if (ct.IsCancellationRequested) break;
+
                 fileCount++;
                 vm.StatusMessage = $"Dosya parse ediliyor ({fileCount}/{supportedFiles.Length}): {Path.GetFileName(filePath)}";
 
                 var progress = new Progress<int>(p => vm.ParsingProgress = p);
                 vm.ParsingProgress = 0;
-                var logs = await Task.Run(() => ParseFile(filePath, progress));
+                var logs = await Task.Run(() => ParseFile(filePath, progress), ct);
 
                 if (logs.Count > 0)
                 {
@@ -243,8 +330,15 @@ public partial class MainWindow : Window
                 }
             }
 
-            vm.StatusMessage = $"✅ {supportedFiles.Length} dosyadan {totalParsed} log entry parse edildi. " +
-                             $"Toplam havuz: {vm.TotalLogCount}.";
+            if (ct.IsCancellationRequested)
+                vm.StatusMessage = $"⏹ İptal edildi. {totalParsed} log eklendi. Toplam havuz: {vm.TotalLogCount}.";
+            else
+                vm.StatusMessage = $"✅ {supportedFiles.Length} dosyadan {totalParsed} log entry parse edildi. " +
+                                 $"Toplam havuz: {vm.TotalLogCount}.";
+        }
+        catch (OperationCanceledException)
+        {
+            vm.StatusMessage = "⏹ Parse iptal edildi.";
         }
         catch (Exception ex)
         {
@@ -285,17 +379,24 @@ public partial class MainWindow : Window
         var files = (string[])e.Data.GetData(DataFormats.FileDrop)!;
         if (DataContext is not MainViewModel vm) { e.Handled = true; return; }
 
-        var supportedFiles = files
-            .Where(f => LogParserFactory.SupportedExtensions.Contains(
-                Path.GetExtension(f).ToLowerInvariant()))
-            .ToArray();
+        var (supportedFiles, _, already) = FilterIncomingFiles(files, vm);
 
         if (supportedFiles.Length == 0)
         {
-            vm.StatusMessage = "Desteklenmeyen dosya formatı. (.txt, .log, .svclog, .json, .xml, .out desteklenir)";
+            if (already.Length > 0)
+                vm.StatusMessage = $"Bu dosya(lar) zaten yüklü: {string.Join(", ", already.Select(Path.GetFileName))}. Önce Temizle'ye basın.";
+            else
+                vm.StatusMessage = "Desteklenmeyen dosya formatı. (.txt, .log, .svclog, .json, .xml, .out desteklenir)";
             e.Handled = true;
             return;
         }
+
+        if (already.Length > 0)
+            vm.StatusMessage = $"{already.Length} dosya zaten yüklüydü, atlandı. Yeni dosyalar parse ediliyor.";
+
+        vm.ParseCts?.Dispose();
+        vm.ParseCts = new System.Threading.CancellationTokenSource();
+        var ct = vm.ParseCts.Token;
 
         vm.IsLoading = true;
         int totalParsed = 0;
@@ -304,6 +405,8 @@ public partial class MainWindow : Window
         {
             for (int i = 0; i < supportedFiles.Length; i++)
             {
+                if (ct.IsCancellationRequested) break;
+
                 string filePath = supportedFiles[i];
                 string fileName = Path.GetFileName(filePath);
                 long fileMb = new FileInfo(filePath).Length / 1024 / 1024;
@@ -318,7 +421,7 @@ public partial class MainWindow : Window
                 });
 
                 // Tüm dosyayı arka planda parse et, UI donmaz
-                var logs = await Task.Run(() => ParseFile(filePath, progress));
+                var logs = await Task.Run(() => ParseFile(filePath, progress), ct);
 
                 if (logs.Count > 0)
                 {
@@ -329,7 +432,14 @@ public partial class MainWindow : Window
                 AppLogger.LogInfo($"{fileName}: {logs.Count} log parse edildi.");
             }
 
-            vm.StatusMessage = $"✅ {totalParsed} log yüklendi. Toplam havuz: {vm.TotalLogCount}. 'Analiz Et'e basın.";
+            if (ct.IsCancellationRequested)
+                vm.StatusMessage = $"⏹ İptal edildi. {totalParsed} log eklendi. Toplam havuz: {vm.TotalLogCount}.";
+            else
+                vm.StatusMessage = $"✅ {totalParsed} log yüklendi. Toplam havuz: {vm.TotalLogCount}. 'Analiz Et'e basın.";
+        }
+        catch (OperationCanceledException)
+        {
+            vm.StatusMessage = "⏹ Parse iptal edildi.";
         }
         catch (Exception ex)
         {
@@ -345,6 +455,40 @@ public partial class MainWindow : Window
         }
 
         e.Handled = true;
+    }
+
+    /// <summary>
+    /// KOD5/UX1: Dropdan/dialogdan gelen dosya listesinden desteklenen ve
+    /// daha önce yüklenmemiş olanları ayıklar. Atlanan dosyaları da döndürür,
+    /// çağıran taraf kullanıcıya bilgi verebilir.
+    /// </summary>
+    private (string[] Supported, string[] Skipped, string[] AlreadyLoaded) FilterIncomingFiles(
+        IEnumerable<string> files, MainViewModel vm)
+    {
+        var supported = new List<string>();
+        var skipped = new List<string>();
+        var already = new List<string>();
+
+        var loadedNames = vm.LoadedFiles
+            .Select(f => f.FileName)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var f in files)
+        {
+            if (!LogParserFactory.SupportedExtensions.Contains(Path.GetExtension(f).ToLowerInvariant()))
+            {
+                skipped.Add(f);
+                continue;
+            }
+            if (loadedNames.Contains(Path.GetFileName(f)))
+            {
+                already.Add(f);
+                continue;
+            }
+            supported.Add(f);
+        }
+
+        return (supported.ToArray(), skipped.ToArray(), already.ToArray());
     }
 
     /// <summary>
@@ -431,46 +575,30 @@ public partial class MainWindow : Window
         }
     }
 
-    private bool _isSyncingScroll = false;
-
-    private void SplitDataGrid_ScrollChanged(object sender, ScrollChangedEventArgs e)
+    /// <summary>
+    /// DataGrid'de bir satıra çift tıklandığında bağımsız bir detay penceresi açar.
+    /// Birden fazla pencere açılabilir — yan yana karşılaştırma mümkün.
+    /// </summary>
+    private void DataGrid_MouseDoubleClick(object sender, MouseButtonEventArgs e)
     {
-        if (_isSyncingScroll) return;
-        if (DataContext is MainViewModel vm && !vm.IsSyncScrollEnabled) return;
-        if (e.VerticalChange == 0) return;
+        if (sender is not DataGrid grid) return;
+        if (grid.SelectedItem is not LogEntry selectedLog) return;
 
-        _isSyncingScroll = true;
-        try
+        // Header'a çift tıklanmışsa pencere açma
+        if (e.OriginalSource is System.Windows.Controls.Primitives.DataGridColumnHeader) return;
+
+        string theme = Core.Enums.SettingKeys.Theme.Dark;
+        List<string>? keywords = null;
+        string syntaxMode = Core.Enums.SettingKeys.Syntax.Auto;
+
+        if (DataContext is MainViewModel vm)
         {
-            var activeGrids = new[] { SplitGrid1, SplitGrid2, SplitGrid3, SplitGrid4 }
-                .Where(g => g != null && g.Visibility == Visibility.Visible && g != sender)
-                .ToList();
-
-            foreach (var grid in activeGrids)
-            {
-                var scrollViewer = GetDescendantByType<ScrollViewer>(grid);
-                scrollViewer?.ScrollToVerticalOffset(e.VerticalOffset);
-            }
+            theme = vm.SelectedTheme;
+            keywords = vm.SearchKeywords.Select(k => k.Value).ToList();
+            syntaxMode = vm.SyntaxHighlightMode;
         }
-        finally
-        {
-            _isSyncingScroll = false;
-        }
-    }
 
-    private static T? GetDescendantByType<T>(Visual element) where T : Visual
-    {
-        if (element == null) return null;
-        if (element is T t) return t;
-
-        T? foundElement = null;
-        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(element); i++)
-        {
-            Visual visual = (Visual)VisualTreeHelper.GetChild(element, i);
-            foundElement = GetDescendantByType<T>(visual);
-            if (foundElement != null)
-                break;
-        }
-        return foundElement;
+        var detailWindow = new LogDetailWindow(selectedLog, theme, keywords, syntaxMode);
+        detailWindow.Show(); // ShowDialog() değil — bağımsız, bloklamayan pencere
     }
 }
