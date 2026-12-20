@@ -1,0 +1,33 @@
+<div class="side">
+    <div class="side-head">
+        <b>@Title</b>
+        <span class="muted small" title="@Display.DateTime(Entry.Timestamp)">@Display.Time(Entry.Timestamp)</span>
+        <span class="lvl @Display.LevelClass(Entry.Level)">@Display.LevelText(Entry.Level)</span>
+        @if (Entry.StatusCode is { } st)
+        {
+            <span class="status">@st</span>
+        }
+        <span class="muted small">@Entry.Format · @Display.Count(Entry.BodyLength) karakter</span>
+        <span class="side-spacer"></span>
+        <label class="small" title="Karşılaştırmaya ekle"><input type="checkbox" checked="@InCompare" @onchange="OnToggleCompare" /> ⇄</label>
+        <button class="btn small ghost" @onclick="OnCopy" title="Panoya kopyala">Kopyala</button>
+    </div>
+    @if (!string.IsNullOrEmpty(Entry.Endpoint))
+    {
+        <div class="side-endpoint" title="@Entry.Endpoint">@Entry.Endpoint</div>
+    }
+    <div class="side-scroll">
+        <CodeView Id="@($"code-{Entry.Id}")" Text="@View.Text" Spans="View.Spans" Marks="Marks" Loading="View.Loading" HighlightLimit="HighlightLimit" />
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Title { get; set; } = "";
+    [Parameter, EditorRequired] public LogEntry Entry { get; set; } = default!;
+    [Parameter, EditorRequired] public DetailPanel.BodyView View { get; set; } = default!;
+    [Parameter] public IReadOnlyList<string> Marks { get; set; } = [];
+    [Parameter] public EventCallback OnCopy { get; set; }
+    [Parameter] public EventCallback OnToggleCompare { get; set; }
+    [Parameter] public bool InCompare { get; set; }
+    [Parameter] public int HighlightLimit { get; set; } = 300_000;
+}

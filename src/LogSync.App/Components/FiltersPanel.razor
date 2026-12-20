@@ -1,0 +1,102 @@
+@inherits StateComponent
+
+<section class="panel filters">
+    <div class="panel-head">
+        <h3>Arama</h3>
+        <button class="link" @onclick="Ui.ResetFilters" title="Ctrl+L">Sıfırla</button>
+    </div>
+
+    <label class="field-label" for="keyword-input">Anahtar kelimeler <span class="muted">(VEYA)</span></label>
+    <div class="chip-input">
+        @foreach (var k in Ui.Keywords)
+        {
+            <span class="chip">@k<button @onclick="() => Ui.RemoveKeyword(k)" aria-label="Kaldır">✕</button></span>
+        }
+        <input id="keyword-input" placeholder="TCKN, GSM, sessionId… Enter" @bind="_keyword" @bind:event="oninput"
+               @onkeydown="e => OnKey(e, isExclude: false)" />
+    </div>
+
+    <label class="field-label" for="exclude-input">Hariç tut</label>
+    <div class="chip-input exclude">
+        @foreach (var k in Ui.Excludes)
+        {
+            <span class="chip">@k<button @onclick="() => Ui.RemoveExclude(k)" aria-label="Kaldır">✕</button></span>
+        }
+        <input id="exclude-input" placeholder="health, ping… Enter" @bind="_exclude" @bind:event="oninput"
+               @onkeydown="e => OnKey(e, isExclude: true)" />
+    </div>
+
+    <div class="toggles">
+        <label class="switch" title="Kapalıysa filtreler dışı kalan kayıtlar da listelenir, eşleşenler işaretlenir">
+            <input type="checkbox" checked="@Ui.OnlyMatches" @onchange="e => { Ui.OnlyMatches = (bool)e.Value!; Ui.Refresh(); }" />
+            <span>Sadece eşleşenler</span>
+        </label>
+        <label class="switch" title="Açıkken bir tarafı eşleşen request/response çifti iki tarafıyla birlikte gelir">
+            <input type="checkbox" checked="@Ui.PairAware" @onchange="e => Ui.SetPairAware((bool)e.Value!)" />
+            <span>Çifti birlikte getir</span>
+        </label>
+    </div>
+
+    <div class="field-label">Seviye</div>
+    <div class="pills">
+        @foreach (var (level, text) in Levels)
+        {
+            <button class="pill @Display.LevelClass(level) @(Ui.Levels.Contains(level) ? "on" : "")" @onclick="() => Ui.ToggleLevel(level)">@text</button>
+        }
+    </div>
+
+    <div class="field-label">Yön</div>
+    <div class="pills">
+        <button class="pill @(Ui.Directions.Contains(LogDirection.Request) ? "on" : "")" @onclick="() => Ui.ToggleDirection(LogDirection.Request)">Request</button>
+        <button class="pill @(Ui.Directions.Contains(LogDirection.Response) ? "on" : "")" @onclick="() => Ui.ToggleDirection(LogDirection.Response)">Response</button>
+        <button class="pill @(Ui.Directions.Contains(LogDirection.None) ? "on" : "")" @onclick="() => Ui.ToggleDirection(LogDirection.None)">Diğer</button>
+    </div>
+
+    <div class="field-label">Tarih</div>
+    <div class="range">
+        <input type="date" value="@Format(Ui.DateFrom)" @onchange="e => SetDate(e, from: true)" aria-label="Başlangıç tarihi" />
+        <span>–</span>
+        <input type="date" value="@Format(Ui.DateTo)" @onchange="e => SetDate(e, from: false)" aria-label="Bitiş tarihi" />
+    </div>
+
+    <div class="field-label">Saat <span class="muted">(gece yarısını aşabilir)</span></div>
+    <div class="range">
+        <input type="time" step="1" value="@Format(Ui.TimeFrom)" @onchange="e => SetTime(e, from: true)" aria-label="Başlangıç saati" />
+        <span>–</span>
+        <input type="time" step="1" value="@Format(Ui.TimeTo)" @onchange="e => SetTime(e, from: false)" aria-label="Bitiş saati" />
+    </div>
+</section>
+
+@code {
+    private string _keyword = "";
+    private string _exclude = "";
+
+    private static readonly (LogLevel, string)[] Levels =
+    [
+        (LogLevel.Error, "Error"), (LogLevel.Warning, "Warn"), (LogLevel.Info, "Info"), (LogLevel.Debug, "Debug"),
+    ];
+
+    private void OnKey(KeyboardEventArgs e, bool isExclude)
+    {
+        if (e.Key is not ("Enter" or "Tab")) return;
+        if (isExclude) { Ui.AddExclude(_exclude); _exclude = ""; }
+        else { Ui.AddKeyword(_keyword); _keyword = ""; }
+    }
+
+    private static string Format(DateOnly? d) => d?.ToString("yyyy-MM-dd") ?? "";
+    private static string Format(TimeOnly? t) => t?.ToString("HH:mm:ss") ?? "";
+
+    private void SetDate(ChangeEventArgs e, bool from)
+    {
+        DateOnly? value = DateOnly.TryParse(e.Value?.ToString(), System.Globalization.CultureInfo.InvariantCulture, out var d) ? d : null;
+        if (from) Ui.DateFrom = value; else Ui.DateTo = value;
+        Ui.Refresh();
+    }
+
+    private void SetTime(ChangeEventArgs e, bool from)
+    {
+        TimeOnly? value = TimeOnly.TryParse(e.Value?.ToString(), System.Globalization.CultureInfo.InvariantCulture, out var t) ? t : null;
+        if (from) Ui.TimeFrom = value; else Ui.TimeTo = value;
+        Ui.Refresh();
+    }
+}

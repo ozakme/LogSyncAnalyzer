@@ -1,0 +1,28 @@
+@inherits StateComponent
+
+@{
+    var s = Ui.Result.Summary;
+}
+<footer class="statusbar">
+    @if (Session.IsLoading)
+    {
+        var loading = Session.Files.FirstOrDefault(f => f.State == FileState.Loading);
+        <span class="busy">⏳ @(loading?.Name ?? "Sırada") @(loading is null ? "" : $"%{(int)(loading.Progress * 100)}")</span>
+    }
+    else if (Ui.IsSearching)
+    {
+        <span class="busy">Aranıyor…</span>
+    }
+    <span>@Display.Count(Session.EntryCount) kayıt</span>
+    <span>@Display.Count(s.TotalExchanges) işlem</span>
+    <span title="Eşleşmiş request/response çiftleri">✔ @Display.Count(s.CompletePairs) çift</span>
+    <span class="@(s.RequestOnly > 0 ? "warn" : "")" title="Response'u bulunamayan request'ler">⚠ @Display.Count(s.RequestOnly) cevapsız</span>
+    <span title="Request'i bulunamayan response'lar">@Display.Count(s.ResponseOnly) sahipsiz</span>
+    <span class="sep"></span>
+    <span>Gösterilen: <b>@Display.Count(Ui.Result.Rows.Count)</b>@(Ui.HasKeywords ? $" · eşleşen {Display.Count(s.MatchedRows)}" : "")</span>
+    @if (s.TimeUnknownRows > 0)
+    {
+        <span title="Zaman damgası okunamayan kayıtlar zaman filtresinden elenmez">🕓 @Display.Count(s.TimeUnknownRows) zamanı bilinmiyor</span>
+    }
+    <span class="muted">@(Ui.LastSearchTime.TotalMilliseconds > 0 ? $"{Ui.LastSearchTime.TotalMilliseconds:0} ms" : "")</span>
+</footer>

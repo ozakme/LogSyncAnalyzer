@@ -1,0 +1,26 @@
+@inherits StateComponent
+
+@{
+    var files = Session.Files.Where(f => f.IsSelected).Take(4).ToList();
+}
+@if (files.Count == 0)
+{
+    <div class="no-rows">Soldan en az bir dosya seçin.</div>
+}
+else
+{
+    <div class="by-file cols-@files.Count">
+        @foreach (var f in files)
+        {
+            var rows = Ui.Result.Rows.Where(r => string.Equals(r.Exchange.Primary.SourcePath, f.Path, StringComparison.OrdinalIgnoreCase)).ToList();
+            <div class="by-file-col">
+                <div class="by-file-head" title="@f.Path">@f.Name <span class="badge">@Display.Count(rows.Count)</span></div>
+                <ExchangeTable Rows="rows" ShowFile="false" />
+            </div>
+        }
+    </div>
+    @if (Session.Files.Count(f => f.IsSelected) > 4)
+    {
+        <div class="hint">En çok 4 dosya yan yana gösterilir; ilk 4 seçili dosya listelendi.</div>
+    }
+}

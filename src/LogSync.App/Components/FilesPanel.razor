@@ -1,0 +1,76 @@
+@inherits StateComponent
+@inject DesktopService Desktop
+
+<section class="panel files">
+    <div class="panel-head">
+        <h3>Dosyalar <span class="badge">@Session.Files.Count</span></h3>
+        @if (Session.Files.Count > 1)
+        {
+            <button class="link" @onclick="ToggleAll">@(Session.Files.All(f => f.IsSelected) ? "Hiçbiri" : "Tümü")</button>
+        }
+    </div>
+    @if (Session.Files.Count == 0)
+    {
+        <p class="muted small">Henüz dosya yok.</p>
+    }
+    <ul class="file-list">
+        @foreach (var f in Session.Files)
+        {
+            <li class="file @StateClass(f)" title="@f.Path">
+                <label class="file-main">
+                    <input type="checkbox" checked="@f.IsSelected" @onchange="e => Toggle(f, (bool)e.Value!)" />
+                    <span class="file-name">@f.Name</span>
+                </label>
+                <div class="file-meta">
+                    @switch (f.State)
+                    {
+                        case FileState.Queued:
+                            <span>Sırada · @Display.Size(f.SizeBytes)</span>
+                            break;
+                        case FileState.Loading:
+                            <span>%@((int)(f.Progress * 100)) · @Display.Count(f.EntryCount) kayıt</span>
+                            break;
+                        case FileState.Ready:
+                            <span>@f.Parser · @Display.Count(f.EntryCount) kayıt · @Display.Size(f.SizeBytes)</span>
+                            @if (f.ErrorCount > 0)
+                            {
+                                <span class="warn" title="Okunamayan/bozuk kayıt sayısı"> · ⚠ @f.ErrorCount</span>
+                            }
+                            break;
+                        case FileState.Failed:
+                            <span class="err" title="@f.Error">Hata: @f.Error</span>
+                            break;
+                        case FileState.Canceled:
+                            <span>İptal edildi</span>
+                            break;
+                    }
+                </div>
+                @if (f.State == FileState.Loading)
+                {
+                    <div class="bar"><div style="width:@((f.Progress * 100).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture))%"></div></div>
+                }
+                <div class="file-actions">
+                    <button class="link" title="Klasörde göster" @onclick="() => Desktop.ShowInExplorerAsync(f.Path)">📂</button>
+                    <button class="link" title="Kaldır" disabled="@(f.State == FileState.Loading)" @onclick="() => Session.RemoveFileAsync(f.Path)">✕</button>
+                </div>
+            </li>
+        }
+    </ul>
+</section>
+
+@code {
+    private static string StateClass(LoadedFile f) => f.State.ToString().ToLowerInvariant();
+
+    private void Toggle(LoadedFile f, bool value)
+    {
+        f.IsSelected = value;
+        Ui.Refresh();
+    }
+
+    private void ToggleAll()
+    {
+        var target = !Session.Files.All(f => f.IsSelected);
+        foreach (var f in Session.Files) f.IsSelected = target;
+        Ui.Refresh();
+    }
+}

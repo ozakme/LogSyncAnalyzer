@@ -1,6 +1,138 @@
 @page "/"
+@inherits StateComponent
+@inject DesktopService Desktop
+@inject SettingsService Settings
+@inject IJSRuntime JS
 
-<section class="placeholder">
-    <h1>İşlem akışı</h1>
-    <p>Yeni mimari iskeleti çalışıyor. Dosya yükleme, request/response eşleştirme ve arama sonraki adımlarda eklenecek.</p>
-</section>
+<div class="app @(Settings.Current.DetailPosition == "bottom" ? "detail-bottom" : "detail-right")">
+    <Toolbar OnOpen="OpenFilesAsync" OnExport="() => _showExport = true" OnCompare="() => _showCompare = true" />
+
+    <aside class="sidebar">
+        <FilesPanel />
+        <FiltersPanel />
+    </aside>
+
+    <main class="results">
+        @if (Session.Files.Count == 0)
+        {
+            <EmptyState OnOpen="OpenFilesAsync" />
+        }
+        else if (Ui.ViewMode == ViewMode.ByFile)
+        {
+            <ByFileView />
+        }
+        else
+        {
+            <ExchangeTable Rows="Ui.Result.Rows" />
+        }
+    </main>
+
+    <section class="detail">
+        <DetailPanel />
+    </section>
+
+    <StatusBar />
+
+    @if (_showExport)
+    {
+        <ExportDialog OnClose="() => _showExport = false" />
+    }
+    @if (_showCompare)
+    {
+        <CompareDialog OnClose="() => _showCompare = false" />
+    }
+    @if (Ui.Toast is { } toast)
+    {
+        <div class="toast" role="status">@toast</div>
+    }
+</div>
+
+@code {
+    private bool _showExport;
+    private bool _showCompare;
+    private DotNetObjectReference<Home>? _ref;
+
+    protected override void OnInitialized()
+    {
+        base.OnInitialized();
+        Desktop.FilesDropped += OnFilesDropped;
+        Settings.Changed += OnSettingsChanged;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            _ref = DotNetObjectReference.Create(this);
+            await JS.InvokeVoidAsync("logsync.registerShortcuts", _ref);
+            await ApplyThemeAsync();
+        }
+    }
+
+    private void OnSettingsChanged() => _ = InvokeAsync(async () => { await ApplyThemeAsync(); StateHasChanged(); });
+
+    private Task ApplyThemeAsync() =>
+        JS.InvokeVoidAsync("logsync.setTheme", Settings.Current.Theme == "light" ? "light" : "dark").AsTask();
+
+    private void OnFilesDropped(IReadOnlyList<string> paths) => _ = InvokeAsync(() => Enqueue(paths));
+
+    private async Task OpenFilesAsync()
+    {
+        var files = await Desktop.PickLogFilesAsync();
+        if (files.Length > 0) Enqueue(files);
+    }
+
+    private void Enqueue(IReadOnlyList<string> paths)
+    {
+        var skipped = Session.Enqueue(paths);
+        if (skipped.Count > 0)
+            Ui.ShowToast($"{skipped.Count} dosya atlandı (zaten yüklü ya da bulunamadı).");
+    }
+
+    [JSInvokable]
+    public async Task OnShortcut(string name)
+    {
+        switch (name)
+        {
+            case "open": await OpenFilesAsync(); break;
+            case "find": await JS.InvokeVoidAsync("logsync.focus", "keyword-input"); break;
+            case "export": _showExport = true; break;
+            case "clear-filters": Ui.ResetFilters(); break;
+            case "escape":
+                if (_showExport || _showCompare) { _showExport = _showCompare = false; }
+                else Ui.Select(null);
+                break;
+            case "arrowdown":
+            case "arrowup":
+                MoveSelection(name == "arrowdown" ? 1 : -1);
+                await JS.InvokeVoidAsync("logsync.scrollIntoView", "row-selected");
+                break;
+        }
+        StateHasChanged();
+    }
+
+    private void MoveSelection(int delta)
+    {
+        var rows = Ui.Result.Rows;
+        if (rows.Count == 0) return;
+        var index = Ui.Selected is null ? -1 : IndexOf(rows, Ui.Selected);
+        var next = Math.Clamp(index + delta, 0, rows.Count - 1);
+        Ui.Select(rows[next]);
+    }
+
+    private static int IndexOf(IReadOnlyList<LogSync.Analysis.Search.SearchRow> rows, LogSync.Analysis.Search.SearchRow row)
+    {
+        var id = row.Exchange.Primary.Id;
+        for (var i = 0; i < rows.Count; i++)
+            if (rows[i].Exchange.Primary.Id == id) return i;
+        return -1;
+    }
+
+    public override void Dispose()
+    {
+        base.Dispose();
+        Desktop.FilesDropped -= OnFilesDropped;
+        Settings.Changed -= OnSettingsChanged;
+        _ref?.Dispose();
+    }
+}

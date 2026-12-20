@@ -1,0 +1,59 @@
+@inherits StateComponent
+@inject SettingsService Settings
+
+<header class="toolbar">
+    <div class="brand">
+        <span class="logo">LS</span>
+        <span class="name">LogSync Analyzer</span>
+        <span class="ver">v5</span>
+    </div>
+
+    <div class="tb-group">
+        <button class="btn primary" @onclick="OnOpen" title="Dosya aç (Ctrl+O)">＋ Dosya aç</button>
+        @if (Session.IsLoading)
+        {
+            <button class="btn" @onclick="Session.CancelLoading" title="Yüklemeyi durdur">■ Durdur</button>
+        }
+        <button class="btn ghost" @onclick="ClearAsync" disabled="@(Session.Files.Count == 0)" title="Tüm dosyaları ve filtreleri temizle">Temizle</button>
+    </div>
+
+    <div class="tb-group seg" role="group" aria-label="Görünüm">
+        <button class="seg-btn @(Ui.ViewMode == ViewMode.Timeline ? "on" : "")" @onclick="() => SetView(ViewMode.Timeline)">Zaman akışı</button>
+        <button class="seg-btn @(Ui.ViewMode == ViewMode.ByFile ? "on" : "")" @onclick="() => SetView(ViewMode.ByFile)" title="Seçili dosyaları yan yana göster (en çok 4)">Dosya bazlı</button>
+    </div>
+
+    <div class="tb-spacer"></div>
+
+    <div class="tb-group">
+        <button class="btn ghost" @onclick="OnCompare" disabled="@(Ui.CompareSelection.Count != 2)"
+                title="Karşılaştırmak için iki kaydın ⇄ kutusunu işaretleyin">
+            ⇄ Karşılaştır @(Ui.CompareSelection.Count > 0 ? $"({Ui.CompareSelection.Count}/2)" : "")
+        </button>
+        <button class="btn ghost" @onclick="OnExport" disabled="@(Ui.Result.Rows.Count == 0)" title="Dışa aktar (Ctrl+E)">⇩ Dışa aktar</button>
+        <button class="btn icon" @onclick="ToggleDetail" title="Detay panelini sağa/alta al">@(Settings.Current.DetailPosition == "bottom" ? "◧" : "⬓")</button>
+        <button class="btn icon" @onclick="ToggleTheme" title="Açık/koyu tema">@(Settings.Current.Theme == "light" ? "☾" : "☀")</button>
+    </div>
+</header>
+
+@code {
+    [Parameter] public EventCallback OnOpen { get; set; }
+    [Parameter] public EventCallback OnExport { get; set; }
+    [Parameter] public EventCallback OnCompare { get; set; }
+
+    private async Task ClearAsync()
+    {
+        await Session.ClearAsync();
+        Ui.ResetFilters();
+        Ui.Select(null);
+        Ui.CompareSelection.Clear();
+    }
+
+    private void SetView(ViewMode mode)
+    {
+        Ui.ViewMode = mode;
+        Ui.NotifyChanged();
+    }
+
+    private void ToggleTheme() => Settings.Update(s => s with { Theme = s.Theme == "light" ? "dark" : "light" });
+    private void ToggleDetail() => Settings.Update(s => s with { DetailPosition = s.DetailPosition == "bottom" ? "right" : "bottom" });
+}

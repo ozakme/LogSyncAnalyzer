@@ -1,0 +1,213 @@
+@inherits StateComponent
+@using LogSync.Analysis.Formatting
+@inject DesktopService Desktop
+@inject SettingsService Settings
+@inject IJSRuntime JS
+
+@if (Ui.Selected is not { } row)
+{
+    <div class="detail-empty">
+        <p>Bir satır seçin.</p>
+        <p class="muted small">↑/↓ ile gezinebilir, Esc ile seçimi kaldırabilirsiniz.</p>
+    </div>
+}
+else
+{
+    var ex = row.Exchange;
+    <div class="detail-head">
+        <div class="detail-title">
+            <span class="pair @Display.PairKind(ex)">@PairLabel(ex)</span>
+            <h2 title="@Display.Title(ex)">@Display.Title(ex)</h2>
+        </div>
+        <div class="detail-meta">
+            <span title="Eşleştirme yöntemi">🔗 @Display.PairMethodText(ex.Method)</span>
+            @if (ex.Duration is { } d)
+            {
+                <span>⏱ @Display.Duration(d)</span>
+            }
+            <span title="@ex.Primary.SourcePath">📄 @ex.Primary.SourceFileName</span>
+            @if (Display.Status(ex) is { } st)
+            {
+                <span>Durum: <b>@st</b></span>
+            }
+        </div>
+        <div class="detail-actions">
+            <button class="btn small" @onclick="() => Ui.FindRelated(ex)" title="Bu çiftteki TCKN/GSM/GUID değerleriyle ara">🔍 İlişkilileri bul</button>
+            <div class="detail-search">
+                <input placeholder="Detayda ara" @bind="_find" @bind:event="oninput" @onkeydown="OnFindKey" />
+                @if (_find.Length > 0)
+                {
+                    <span class="muted small">@_markCount eşleşme</span>
+                }
+            </div>
+            <label class="switch small">
+                <input type="checkbox" checked="@_pretty" @onchange="e => { _pretty = (bool)e.Value!; _loadedFor = -1; }" />
+                <span>Biçimlendir</span>
+            </label>
+        </div>
+        @if (ex.Primary.Identifiers.Count > 0 || ex.Response?.Identifiers.Count > 0)
+        {
+            <div class="ids">
+                @foreach (var (key, value) in Ids(ex))
+                {
+                    <button class="id-chip" title="Anahtar kelime olarak ekle" @onclick="() => Ui.AddKeyword(value)"><span>@key</span>@value</button>
+                }
+            </div>
+        }
+    </div>
+
+    <div id="detail-body" class="detail-body @(ex.Request is not null && ex.Response is not null ? "two" : "one")">
+        @if (ex.Request is { } req)
+        {
+            <Side Title="@(req.Direction == LogDirection.Request ? "Request" : "Kayıt")" Entry="req" View="_req" Marks="Marks(row)"
+                  OnCopy="() => CopyAsync(_req)" OnToggleCompare="() => Ui.ToggleCompare(req)" InCompare="Ui.CompareSelection.Contains(req.Id)"
+                  HighlightLimit="Settings.Current.DetailHighlightLimit" />
+        }
+        @if (ex.Response is { } res)
+        {
+            <Side Title="Response" Entry="res" View="_res" Marks="Marks(row)"
+                  OnCopy="() => CopyAsync(_res)" OnToggleCompare="() => Ui.ToggleCompare(res)" InCompare="Ui.CompareSelection.Contains(res.Id)"
+                  HighlightLimit="Settings.Current.DetailHighlightLimit" />
+        }
+        @if (ex.Request is not null && ex.Response is null && ex.Request.Direction == LogDirection.Request)
+        {
+            <div class="side missing">
+                <div class="side-head"><b>Response</b></div>
+                <div class="code-empty">
+                    Eşleşen response bulunamadı.<br />
+                    <span class="muted small">Response başka bir dosyadaysa o dosyayı da yükleyin; eşleştirme otomatik yenilenir.</span>
+                </div>
+            </div>
+        }
+    </div>
+}
+
+@code {
+    public sealed class BodyView
+    {
+        public bool Loading;
+        public string? Text;
+        public string? Raw;
+        public IReadOnlyList<HighlightSpan> Spans = [];
+        public PayloadKind Kind;
+    }
+
+    private BodyView _req = new();
+    private BodyView _res = new();
+    private long _loadedFor = -1;
+    private string _find = "";
+    private bool _pretty = true;
+    private int _markCount;
+    private CancellationTokenSource? _cts;
+
+    protected override void OnParametersSet() => EnsureLoaded();
+    protected override bool ShouldRender() { EnsureLoaded(); return true; }
+
+    private void EnsureLoaded()
+    {
+        var ex = Ui.Selected?.Exchange;
+        var id = ex?.Primary.Id ?? -1;
+        if (id == _loadedFor) return;
+        _loadedFor = id;
+        _cts?.Cancel();
+        _cts = new CancellationTokenSource();
+        var ct = _cts.Token;
+        _req = new BodyView { Loading = ex?.Request is not null };
+        _res = new BodyView { Loading = ex?.Response is not null };
+        if (ex is null) return;
+        var pretty = _pretty;
+        var limit = Settings.Current.DetailHighlightLimit;
+        if (ex.Request is { } rq) _ = LoadAsync(rq, _req, pretty, limit, ct);
+        if (ex.Response is { } rs) _ = LoadAsync(rs, _res, pretty, limit, ct);
+    }
+
+    private async Task LoadAsync(LogEntry entry, BodyView view, bool pretty, int limit, CancellationToken ct)
+    {
+        try
+        {
+            var (raw, text, kind, spans) = await Task.Run(() =>
+            {
+                var body = Session.GetBody(entry);
+                ct.ThrowIfCancellationRequested();
+                var formatted = pretty ? PayloadFormatter.FormatDetailed(body) : new FormattedPayload(body, PayloadFormatter.Detect(body), false, 0);
+                ct.ThrowIfCancellationRequested();
+                var sp = PayloadFormatter.TokenizeForHighlight(formatted.Text, formatted.Kind, limit);
+                return (body, formatted.Text, formatted.Kind, sp);
+            }, ct);
+            if (ct.IsCancellationRequested) return;
+            view.Raw = raw;
+            view.Text = text;
+            view.Kind = kind;
+            view.Spans = spans;
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error("Detay yüklenemedi", ex);
+            view.Text = "Gövde okunamadı: " + ex.Message;
+        }
+        view.Loading = false;
+        UpdateMarkCount();
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private IReadOnlyList<string> Marks(SearchRow row)
+    {
+        var list = new List<string>(Ui.Keywords);
+        if (_find.Trim().Length > 0) list.Add(_find.Trim());
+        return list;
+    }
+
+    private void UpdateMarkCount()
+    {
+        var f = _find.Trim();
+        _markCount = f.Length == 0 ? 0 :
+            CodeSegments.CountMarks(_req.Text ?? "", [f]) + CodeSegments.CountMarks(_res.Text ?? "", [f]);
+    }
+
+    private async Task OnFindKey(KeyboardEventArgs e)
+    {
+        UpdateMarkCount();
+        if (e.Key == "Enter")
+        {
+            await Task.Yield();
+            await JS.InvokeVoidAsync("logsync.scrollToFirstMark", "detail-body");
+        }
+    }
+
+    private async Task CopyAsync(BodyView view)
+    {
+        if (view.Text is null) return;
+        await Desktop.CopyToClipboardAsync(view.Text);
+        Ui.ShowToast("Panoya kopyalandı.");
+    }
+
+    private static string PairLabel(LogExchange ex) => Display.PairKind(ex) switch
+    {
+        "complete" => "REQ → RES",
+        "req-only" => "Cevapsız request",
+        "res-only" => "Sahipsiz response",
+        _ => "Kayıt",
+    };
+
+    private static IEnumerable<(string, string)> Ids(LogExchange ex)
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var e in new[] { ex.Request, ex.Response })
+        {
+            if (e is null) continue;
+            foreach (var (k, values) in e.Identifiers)
+                foreach (var v in values)
+                    if (seen.Add(v)) yield return (k, v);
+        }
+    }
+
+    public override void Dispose()
+    {
+        base.Dispose();
+        _cts?.Cancel();
+    }
+}
