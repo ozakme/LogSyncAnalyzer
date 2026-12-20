@@ -83,6 +83,22 @@ public class PairingEngineTests
     }
 
     [Fact]
+    public void ThreadAndOperation_OperationlessRestCallsPairOnSameThread()
+    {
+        var r1 = Req(0, 0) with { ThreadId = "7" };
+        var r2 = Req(1, 0.1) with { ThreadId = "8" };
+        var named = Resp(2, 0.2) with { ThreadId = "7", Operation = "GetOrderResponse" };
+        var p2 = Resp(3, 0.3) with { ThreadId = "8" };
+        var p1 = Resp(4, 0.4) with { ThreadId = "7" };
+
+        var result = _engine.Pair([r1, r2, named, p2, p1]);
+
+        AssertPair(result, r1, p1, PairingMethod.ThreadAndOperation);
+        AssertPair(result, r2, p2, PairingMethod.ThreadAndOperation);
+        Assert.Null(ExchangeOf(result, named).Request);
+    }
+
+    [Fact]
     public void ThreadAndOperation_InterleavedThreads()
     {
         var r1 = Req(0, 0) with { ThreadId = "1", Operation = "GetOrder" };

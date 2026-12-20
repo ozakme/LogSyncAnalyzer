@@ -85,7 +85,11 @@ public sealed class PairingEngine : IPairingEngine
         {
             var e = s.Items[i];
             if (s.IsPaired(i) || string.IsNullOrWhiteSpace(e.ThreadId)) continue;
-            var op = OperationNameMatcher.Normalize(e.Operation, e.Direction);
+            if (e.Direction == LogDirection.None) continue;
+            // Operasyon adı olmayan kayıtlar (svclog REST ReceiveRequest/SendReply) aynı thread'de kendi aralarında FIFO eşleşir.
+            var op = string.IsNullOrWhiteSpace(e.Operation)
+                ? "\0"
+                : OperationNameMatcher.Normalize(e.Operation, e.Direction);
             if (op is null) continue;
             var key = (e.SourcePath, e.ThreadId.Trim(), op);
             if (!groups.TryGetValue(key, out var list))

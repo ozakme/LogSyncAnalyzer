@@ -1,15 +1,22 @@
 using LogSync.Core.Models;
+using LogSync.Parsing;
 
 namespace LogSync.App.Services;
 
-/// <summary>Parsing katmanının FileLoader'ına ince bir adaptör.</summary>
+/// <summary>Parsing katmanının FileLoader'ına ince adaptör.</summary>
 internal sealed class FileSource
 {
-    public string ParserName { get; private init; } = "";
-    public string EncodingName { get; private init; } = "";
-    public int ErrorCount { get; private set; }
+    private static readonly FileLoader Loader = new();
+    private readonly ParsedFile _file;
 
-    public static FileSource Open(string path) => throw new NotImplementedException("Parsing katmanı birleştirilince bağlanacak.");
+    private FileSource(ParsedFile file) => _file = file;
 
-    public IEnumerable<LogEntry> ReadEntries(IProgress<double> progress, CancellationToken ct) => [];
+    public string ParserName => _file.ParserName;
+    public string EncodingName => _file.Encoding.WebName;
+    public int ErrorCount => _file.ErrorCount;
+
+    public static FileSource Open(string path) => new(Loader.Open(path));
+
+    public IEnumerable<LogEntry> ReadEntries(IProgress<double> progress, CancellationToken ct) =>
+        _file.Entries(progress, ct);
 }
