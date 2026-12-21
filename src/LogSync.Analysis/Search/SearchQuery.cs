@@ -27,6 +27,22 @@ public sealed record SearchQuery
     public DateOnly? DateFrom { get; init; }
     public DateOnly? DateTo { get; init; }
 
+    /// <summary>Listelenmeyecek kaynaklar (<see cref="EntrySource"/>). Yalnız düz liste aramasında uygulanır.</summary>
+    public IReadOnlySet<string>? HiddenSources { get; init; }
+
+    /// <summary>Doluysa yalnız bu kaynak listelenir. Yalnız düz liste aramasında uygulanır.</summary>
+    public string? OnlySource { get; init; }
+
+    /// <summary>Doluysa yalnız bu dosyadaki bu thread.</summary>
+    public (string SourcePath, string ThreadId)? Thread { get; init; }
+
+    /// <summary>Doluysa yalnız bu kimlik değerini taşıyan kayıtlar (ör. Session).</summary>
+    public (string Key, string Value)? Identifier { get; init; }
+
+    /// <summary>Kesin zaman aralığı (çizelgeden seçilir); iki uç dahildir.</summary>
+    public DateTimeOffset? InstantFrom { get; init; }
+    public DateTimeOffset? InstantTo { get; init; }
+
     /// <summary>false ise anahtar kelimeyle eşleşmeyen (ama filtreleri geçen) exchange'ler de 0 eşleşmeyle döner.</summary>
     public bool OnlyMatches { get; init; } = true;
 

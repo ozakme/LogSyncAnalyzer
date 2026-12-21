@@ -11,13 +11,13 @@ public static partial class TimestampParser
 {
     private static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
-    // WebLogic/Java'nın bastığı kısaltmalar. EET daima +02:00 (Java sabit kural); Türkiye 2016'dan beri TRT +03:00.
+    // WebLogic/Java'nın bastığı kısaltmalar. EET/EEST bilerek yok: eski saat dilimi verisiyle çalışan
+    // sunucular Türkiye yerel saatini EET etiketiyle basıyor (yanındaki etiketsiz satırla aynı saat); yerel kabul edilir.
     private static readonly Dictionary<string, TimeSpan> ZoneAbbreviations = new(StringComparer.OrdinalIgnoreCase)
     {
         ["UTC"] = TimeSpan.Zero, ["GMT"] = TimeSpan.Zero, ["Z"] = TimeSpan.Zero,
         ["WET"] = TimeSpan.Zero, ["WEST"] = TimeSpan.FromHours(1),
         ["CET"] = TimeSpan.FromHours(1), ["CEST"] = TimeSpan.FromHours(2),
-        ["EET"] = TimeSpan.FromHours(2), ["EEST"] = TimeSpan.FromHours(3),
         ["TRT"] = TimeSpan.FromHours(3), ["MSK"] = TimeSpan.FromHours(3),
     };
 
@@ -100,7 +100,7 @@ public static partial class TimestampParser
             if (zm.Success && zm.Groups["dt"].Value.Contains(':'))
             {
                 offset = ZoneOffset(zm);
-                if (offset is not null) s = zm.Groups["dt"].Value;
+                if (offset is not null || zm.Groups["abbr"].Value.ToUpperInvariant() is "EET" or "EEST") s = zm.Groups["dt"].Value;
             }
 
             if (!TryParseLocalDateTime(s, out var dt)) return false;

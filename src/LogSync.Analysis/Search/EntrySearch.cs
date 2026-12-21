@@ -66,6 +66,7 @@ public sealed record EntrySearchResult(IReadOnlyList<EntryRow> Rows)
     public int RequestOnly { get; private init; }
     public int ResponseOnly { get; private init; }
     public int TimeUnknownRows { get; private init; }
+    public int ErrorRows { get; private init; }
 
     /// <summary>Kendisi eşleşen satırlar (eşi üzerinden gelenler hariç).</summary>
     public int MatchedRows { get; private init; }
@@ -74,13 +75,14 @@ public sealed record EntrySearchResult(IReadOnlyList<EntryRow> Rows)
     {
         var list = new List<EntryRow>();
         var pairs = new HashSet<long>();
-        int requestOnly = 0, responseOnly = 0, timeUnknown = 0, matched = 0;
+        int requestOnly = 0, responseOnly = 0, timeUnknown = 0, matched = 0, errors = 0;
         foreach (var row in rows)
         {
             if (row is null) continue;
             list.Add(row);
             if (row.IsMatch && !row.IsPartner) matched++;
             if (row.Entry.Timestamp is null) timeUnknown++;
+            if (row.Entry.Level >= LogLevel.Error) errors++;
             if (row.Exchange.IsComplete) pairs.Add(row.Exchange.Request!.Id);
             else if (row.Entry.Direction == LogDirection.Request) requestOnly++;
             else if (row.Entry.Direction == LogDirection.Response) responseOnly++;
@@ -91,7 +93,8 @@ public sealed record EntrySearchResult(IReadOnlyList<EntryRow> Rows)
             RequestOnly = requestOnly,
             ResponseOnly = responseOnly,
             TimeUnknownRows = timeUnknown,
-            MatchedRows = matched
+            MatchedRows = matched,
+            ErrorRows = errors
         };
     }
 }

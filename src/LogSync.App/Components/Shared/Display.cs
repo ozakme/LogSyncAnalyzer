@@ -97,7 +97,17 @@ public static class Display
         var op = p.Operation ?? ex.Response?.Operation;
         if (!string.IsNullOrWhiteSpace(op) && !string.IsNullOrWhiteSpace(p.Endpoint) && !p.Endpoint.Contains(op, StringComparison.OrdinalIgnoreCase))
             return $"{op} · {p.Endpoint}";
-        return op ?? p.Endpoint ?? p.Tag ?? p.Summary;
+        return op ?? p.Endpoint ?? ShortTag(p.Tag) ?? p.Summary;
+    }
+
+    /// <summary>"tr.com.x.SysUtilDao" → "SysUtilDao"; dar sütunda paket adı sınıfı gizlemesin.</summary>
+    public static string Source(string source) => ShortTag(source)!;
+
+    private static string? ShortTag(string? tag)
+    {
+        if (tag is null) return null;
+        int dot = tag.LastIndexOf('.');
+        return dot > 0 && dot + 1 < tag.Length && char.IsUpper(tag[dot + 1]) && !tag.Contains(' ') ? tag[(dot + 1)..] : tag;
     }
 
     public static string? Status(LogExchange ex) => ex.Response?.StatusCode ?? ex.Request?.StatusCode;

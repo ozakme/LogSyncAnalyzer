@@ -4,13 +4,13 @@
 <div class="table" role="grid" aria-rowcount="@Rows.Count">
     <div class="thead" role="row">
         <div class="c-cmp" title="Karşılaştırma için işaretle">⇄</div>
-        <div class="c-time">Zaman</div>
+        <div class="c-time resizable">Zaman<div class="splitter v split-col end" data-split="c-time"></div></div>
         <div class="c-pair">Yön</div>
         <div class="c-title">İşlem</div>
-        <div class="c-status">Durum</div>
+        <div class="c-status resizable"><div class="splitter v split-col start" data-split="c-status"></div>Durum</div>
         @if (ShowFile)
         {
-            <div class="c-file">Dosya</div>
+            <div class="c-file resizable"><div class="splitter v split-col start" data-split="c-file"></div>Dosya</div>
         }
         <div class="c-match">Eşl.</div>
     </div>
@@ -28,7 +28,8 @@
                     var (dirCss, dirText) = Display.Direction(e);
                 }
                 <div class="tr @Display.LevelClass(e.Level) @(selected ? "sel" : "") @(row.IsMatch && !row.IsPartner ? "hit" : "")"
-                     id="@(selected ? "row-selected" : null)" role="row" @onclick="() => Ui.Select(row)">
+                     id="@(selected ? "row-selected" : null)" role="row" @onclick="() => Ui.Select(row)"
+                     @oncontextmenu="m => Ui.OpenMenu(row, m.ClientX, m.ClientY)" @oncontextmenu:preventDefault="true">
                     <div class="c-cmp" @onclick:stopPropagation="true">
                         <input type="checkbox" checked="@Ui.CompareSelection.Contains(e.Id)" @onchange="() => Ui.ToggleCompare(e)"
                                title="Karşılaştırmaya ekle" />
@@ -74,13 +75,16 @@
     private ElementReference _body;
 
     [Parameter, EditorRequired] public IReadOnlyList<EntryRow> Rows { get; set; } = [];
+    /// <summary>Satırların alındığı arama sonucu.</summary>
+    [Parameter, EditorRequired] public EntrySearchResult? Source { get; set; }
     [Parameter] public bool ShowFile { get; set; } = true;
 
     private ICollection<EntryRow> RowsCollection => Rows as ICollection<EntryRow> ?? Rows.ToList();
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (Ui.ScrollTarget is not { } id) return;
+        // Yeni sonuç geldiğinde tablo bir kez eski satırlarla çizilebilir; hedef o çizimde harcanmasın.
+        if (Ui.ScrollTarget is not { } id || !ReferenceEquals(Source, Ui.Result)) return;
         for (var i = 0; i < Rows.Count; i++)
         {
             if (Rows[i].Entry.Id != id) continue;

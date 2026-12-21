@@ -101,7 +101,7 @@ public sealed class SearchEngine : ISearchEngine
     private static EntryRow? EvaluateEntry(EntryRef item, Context ctx)
     {
         var (entry, exchange) = item;
-        if (!ctx.PassesFilters(entry) || ctx.IsExcluded(entry)) return null;
+        if (!ctx.PassesFilters(entry) || !ctx.PassesSource(entry, exchange) || ctx.IsExcluded(entry)) return null;
         var partner = ctx.Query.PairAware ? exchange.PartnerOf(entry) : null;
         if (partner is not null && ctx.IsExcluded(partner)) return null;
 
@@ -316,6 +316,11 @@ public sealed class SearchEngine : ISearchEngine
             if (q.Directions is { Count: > 0 } dirs && !dirs.Contains(e.Direction)) return false;
             if (_files is not null && !_files.Contains(e.SourcePath)) return false;
 
+            if (q.Thread is { } thread && !(e.ThreadId == thread.ThreadId
+                                            && string.Equals(e.SourcePath, thread.SourcePath, StringComparison.OrdinalIgnoreCase))) return false;
+            if (q.Identifier is { } id && !(e.Identifiers.TryGetValue(id.Key, out var values) && values.Contains(id.Value))) return false;
+            if (e.Timestamp < q.InstantFrom || e.Timestamp > q.InstantTo) return false;
+
             // Zamanı bilinmeyen kayıt zaman filtresiyle elenmez (satırda TimeUnknown işaretlenir).
             if (e.Timestamp is not { } ts || !q.HasTimeFilter) return true;
 
@@ -334,6 +339,14 @@ public sealed class SearchEngine : ISearchEngine
             if (hasFrom) return t >= from;
             if (hasTo) return t <= _timeToTicks;
             return true;
+        }
+
+        public bool PassesSource(LogEntry e, LogExchange exchange)
+        {
+            if (Query.OnlySource is null && Query.HiddenSources is not { Count: > 0 }) return true;
+            var source = EntrySource.Of(e, exchange);
+            if (Query.OnlySource is { } only) return source == only;
+            return source is null || !Query.HiddenSources!.Contains(source);
         }
 
         public bool IsExcluded(LogEntry e)

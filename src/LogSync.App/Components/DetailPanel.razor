@@ -52,6 +52,14 @@ else
                 }
             }
             <button class="btn small" @onclick="() => Ui.FindRelated(row.Exchange)" title="Bu kayıttaki ve eşindeki TCKN/GSM/GUID değerleriyle ara">🔍 İlişkilileri bul</button>
+            @if (FollowTarget.Thread(row.Entry) is { } thread && Ui.Follow != thread)
+            {
+                <button class="btn small" @onclick="() => Ui.StartFollow(thread)" title="@($"Yalnız bu thread'in akışı: {thread.Value}")">Thread'i izle</button>
+            }
+            @if (FollowTarget.Session(row.Entry) is { } session && Ui.Follow != session)
+            {
+                <button class="btn small" @onclick="() => Ui.StartFollow(session)" title="@($"Yalnız bu oturumun akışı: {session.Value}")">Oturumu izle</button>
+            }
             <div class="detail-search">
                 <input placeholder="Detayda ara" @bind="_find" @bind:event="oninput" @onkeydown="OnFindKey" />
                 @if (_find.Length > 0)
@@ -87,6 +95,10 @@ else
             <Side Title="Response" Entry="res" View="_res" Marks="Marks(row)"
                   OnCopy="() => CopyAsync(_res)" OnToggleCompare="() => Ui.ToggleCompare(res)" InCompare="Ui.CompareSelection.Contains(res.Id)"
                   HighlightLimit="Settings.Current.DetailHighlightLimit" />
+        }
+        @if (ex.IsComplete || Ui.Candidates is not null)
+        {
+            <div class="splitter @(Settings.Current.DetailPosition == "bottom" ? "v" : "h") split-pair" data-split="split-pair" title="Sürükleyin; çift tık eşitler"></div>
         }
         @if (Ui.Candidates is { } candidates)
         {

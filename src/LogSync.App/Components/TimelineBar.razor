@@ -1,0 +1,68 @@
+@inherits StateComponent
+@using System.Globalization
+
+@if (Ui.Timeline is { } t)
+{
+    var n = t.Buckets.Count;
+    <div class="timeline">
+        <div class="timeline-plot" data-timeline title="Tıklayın: o ana git · Sürükleyin: aralığı seç">
+            <svg viewBox="0 0 @n 100" preserveAspectRatio="none" aria-hidden="true">
+                @for (var i = 0; i < n; i++)
+                {
+                    var b = t.Buckets[i];
+                    if (b.Total == 0) continue;
+                    <g>
+                        <title>@Tip(t, i, b)</title>
+                        <rect class="tl-hit" x="@i" y="0" width="1" height="100" />
+                        @Bar(i, b.Total, t.Max, "tl-all")
+                        @Bar(i, b.Warnings, t.Max, "tl-warn")
+                        @Bar(i, b.Errors, t.Max, "tl-err")
+                    </g>
+                }
+            </svg>
+            @if (Ui.Selected?.Entry.Timestamp is { } ts && t.PositionOf(ts) is { } pos)
+            {
+                <div class="timeline-now" style="left:@F(pos * 100)%"></div>
+            }
+        </div>
+        <div class="timeline-axis">
+            <span>@Label(t, 0)</span><span>@Label(t, .5)</span><span>@Label(t, 1)</span>
+        </div>
+    </div>
+}
+
+@code {
+    private static string F(double v) => v.ToString("0.###", CultureInfo.InvariantCulture);
+
+    // Karekök ölçek: tek bir yoğun an, seyrek hataları görünmez yapmasın.
+    private static RenderFragment Bar(int i, int count, int max, string css) => builder =>
+    {
+        if (count == 0) return;
+        var h = Math.Max(6, Math.Sqrt(count / (double)max) * 100);
+        builder.OpenElement(0, "rect");
+        builder.AddAttribute(1, "class", css);
+        builder.AddAttribute(2, "x", F(i + .08));
+        builder.AddAttribute(3, "y", F(100 - h));
+        builder.AddAttribute(4, "width", ".84");
+        builder.AddAttribute(5, "height", F(h));
+        builder.CloseElement();
+    };
+
+    private static string Label(TimelineHistogram t, double at)
+    {
+        var time = t.At(at).ToLocalTime();
+        return time.ToString((t.To - t.From) switch
+        {
+            { TotalHours: > 20 } => "dd.MM.yyyy HH:mm",
+            { TotalMinutes: < 1 } => "HH:mm:ss.fff",
+            _ => "HH:mm:ss",
+        });
+    }
+
+    private static string Tip(TimelineHistogram t, int i, TimelineBucket b)
+    {
+        double n = t.Buckets.Count;
+        return $"{Label(t, i / n)} – {Label(t, (i + 1) / n)}\n{Display.Count(b.Total)} kayıt"
+               + (b.Errors > 0 ? $" · {Display.Count(b.Errors)} hata" : "") + (b.Warnings > 0 ? $" · {Display.Count(b.Warnings)} uyarı" : "");
+    }
+}

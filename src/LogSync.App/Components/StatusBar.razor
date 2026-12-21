@@ -17,6 +17,14 @@
     <span title="Gösterilen kayıtların arka planda eşi bulunan çiftleri">✔ @Display.Count(s.CompletePairs) çift</span>
     <span class="@(s.RequestOnly > 0 ? "warn" : "")" title="Response'u bulunamayan request'ler">⚠ @Display.Count(s.RequestOnly) cevapsız</span>
     <span title="Request'i bulunamayan response'lar">@Display.Count(s.ResponseOnly) sahipsiz</span>
+    @if (s.ErrorRows > 0)
+    {
+        <span class="err-nav" title="Listedeki hatalar">
+            <button @onclick="() => Ui.GoToError(-1)" title="Önceki hata (Shift+F8)" aria-label="Önceki hata">‹</button>
+            <span class="err">@Display.Count(s.ErrorRows) hata</span>
+            <button @onclick="() => Ui.GoToError(1)" title="Sonraki hata (F8)" aria-label="Sonraki hata">›</button>
+        </span>
+    }
     <span class="sep"></span>
     <span>Gösterilen: <b>@Display.Count(Ui.Result.Rows.Count)</b>@(Ui.HasKeywords ? $" · eşleşen {Display.Count(s.MatchedRows)}" : "")</span>
     @if (s.TimeUnknownRows > 0)

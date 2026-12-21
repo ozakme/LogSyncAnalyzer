@@ -54,7 +54,7 @@ dotnet run --project src/LogSync.App
 
 Dosyalar sürükle-bırak, **Dosya aç** ya da komut satırı (`LogSyncAnalyzer.exe a.svclog b.xml`) ile yüklenebilir.
 
-Kısayollar: Ctrl+O aç · Ctrl+F ara · Ctrl+E dışa aktar · Ctrl+L filtreleri temizle · ↑/↓ satır gez · Esc seçimi kaldır.
+Kısayollar: Ctrl+O aç · Ctrl+F ara · Ctrl+E dışa aktar · Ctrl+L filtreleri temizle · ↑/↓ satır gez · F8/Shift+F8 sonraki/önceki hata · Esc seçimi kaldır.
 
 ## Yayın
 ```powershell

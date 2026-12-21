@@ -16,6 +16,8 @@ public sealed class IdentifierSet
     {
         if (string.IsNullOrWhiteSpace(value)) return;
         value = value.Trim();
+        // Boş alanın metin hali ("TransactionId": null) kimlik değildir; aramada ilgisiz her kaydı getirirdi.
+        if (value.Equals("null", StringComparison.OrdinalIgnoreCase) || value.Equals("undefined", StringComparison.OrdinalIgnoreCase)) return;
         if (!_values.TryGetValue(key, out var list))
         {
             _values[key] = [value];

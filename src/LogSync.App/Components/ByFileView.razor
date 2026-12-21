@@ -9,13 +9,17 @@
 }
 else
 {
-    <div class="by-file cols-@files.Count">
+    <div class="by-file">
         @foreach (var f in files)
         {
             var rows = Ui.Result.Rows.Where(r => string.Equals(r.Entry.SourcePath, f.Path, StringComparison.OrdinalIgnoreCase)).ToList();
-            <div class="by-file-col">
+            <div class="by-file-col" @key="f.Path">
                 <div class="by-file-head" title="@f.Path">@f.Name <span class="badge">@Display.Count(rows.Count)</span></div>
-                <EntryTable Rows="rows" ShowFile="false" />
+                <EntryTable Rows="rows" Source="Ui.Result" ShowFile="false" />
+                @if (f != files[^1])
+                {
+                    <div class="splitter v split-file" data-split="file" title="Sürükleyin; çift tık eşitler"></div>
+                }
             </div>
         }
     </div>

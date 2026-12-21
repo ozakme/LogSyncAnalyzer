@@ -1,0 +1,23 @@
+@inherits StateComponent
+
+@if (Ui.HasViewFilters)
+{
+    <div class="active-filters">
+        @if (Ui.Follow is { } f)
+        {
+            <span class="chip" title="@f.Value"><b>@(f.Key is null ? "Thread" : "Oturum")</b><span class="chip-text">@f.Value</span><button @onclick="Ui.StopFollow" aria-label="İzlemeyi bitir">✕</button></span>
+        }
+        @if (Ui.Range is { } r)
+        {
+            <span class="chip"><b>Aralık</b>@Display.Time(r.From) – @Display.Time(r.To)<button @onclick="Ui.ClearRange" aria-label="Aralığı kaldır">✕</button></span>
+        }
+        @if (Ui.OnlySource is { } only)
+        {
+            <span class="chip" title="@only"><b>Yalnız</b><span class="chip-text">@Display.Source(only)</span><button @onclick="() => Ui.ShowOnlySource(null)" aria-label="Kaldır">✕</button></span>
+        }
+        @foreach (var h in Ui.HiddenSources)
+        {
+            <span class="chip hidden-src" title="@h"><b>Gizli</b><span class="chip-text">@Display.Source(h)</span><button @onclick="() => Ui.UnhideSource(h)" aria-label="Yeniden göster">✕</button></span>
+        }
+    </div>
+}

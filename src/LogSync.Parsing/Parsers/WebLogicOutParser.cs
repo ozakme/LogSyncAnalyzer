@@ -28,6 +28,27 @@ public sealed partial class WebLogicOutParser : LogParserBase
     [GeneratedRegex(@"\[([^=\[\]]+)=([^\]]+)\]", RegexOptions.CultureInvariant, 250)]
     private static partial Regex KeyValueRegex();
 
+    // JSSE: javax.net.ssl|FINE|7E|thread|2025-12-29 18:43:17.123 EET|SSLContextImpl.java:115|mesaj
+    [GeneratedRegex(@"^javax\.net\.ssl\|([A-Z]+)\|[0-9A-Fa-f]+\|(.*?)\|(\d{4}-\d{2}-\d{2} [^|]+)\|([^|]*)\|(.*)$", RegexOptions.CultureInvariant, 250)]
+    private static partial Regex JsseRegex();
+
+    // java.util.logging: "Dec 29, 2025 6:47:00 PM sınıf metot"; seviye alt satırda ("SEVERE: …").
+    [GeneratedRegex(@"^([A-Z][a-z]{2} \d{1,2}, \d{4} \d{1,2}:\d{2}:\d{2} [AP]M) ([\w.$]+)(?: \S+)?\s*$", RegexOptions.CultureInvariant, 250)]
+    private static partial Regex JulRegex();
+
+    [GeneratedRegex(@"^(SEVERE|WARNING|INFO|CONFIG|FINE|FINER|FINEST): (.*)$", RegexOptions.CultureInvariant | RegexOptions.Multiline, 250)]
+    private static partial Regex JulLevelRegex();
+
+    // Stdout'a basılan uygulama satırı: "FATAL Error Id: 123|null|ERROR|MODUL|sınıf|metot|…"; gerçek seviye üçüncü alandır.
+    [GeneratedRegex(@"^(?:FATAL|ERROR|WARN|INFO|DEBUG|TRACE) [^|]*\|[^|]*\|(FATAL|ERROR|WARN|WARNING|INFO|DEBUG|TRACE)\|([^|]+)\|", RegexOptions.CultureInvariant, 250)]
+    private static partial Regex PipeRegex();
+
+    [GeneratedRegex(@"^-{3,}\s*(INPUT|OUTPUT|REQUEST|RESPONSE)\s*-{3,}\s*(START|END)\b", RegexOptions.CultureInvariant, 250)]
+    private static partial Regex CallMarkerRegex();
+
+    [GeneratedRegex(@"^Request URL\s*:\s*(\S+)", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, 250)]
+    private static partial Regex CallUrlRegex();
+
     public override string Name => "WebLogic";
     public override string Format => "weblogic";
 
@@ -44,7 +65,9 @@ public sealed partial class WebLogicOutParser : LogParserBase
         }
         if (bracket > 0 && bracket * 3 >= tested) return 85;
         if (log4j > 0 && log4j * 3 >= tested && (weblogicHint || HasExtension(probe, ".out"))) return 85;
-        return HasExtension(probe, ".out") ? 50 : 0;
+        if (HasExtension(probe, ".out")) return 50;
+        // WebLogic izi olmasa da aynı log4j düzeni: thread, sınıf ve servis çağrıları yalnız burada ayrılır.
+        return log4j > 0 && log4j * 3 >= tested ? 40 : 0;
     }
 
     private sealed class Current
@@ -60,6 +83,14 @@ public sealed partial class WebLogicOutParser : LogParserBase
         public int Lines { get; set; }
     }
 
+    /// <summary>Bir thread + sınıfın sürdürdüğü servis çağrısı (URL → INPUT bloğu → OUTPUT bloğu).</summary>
+    private sealed class RestCall
+    {
+        public string? Url { get; set; }
+        public string? Key { get; set; }
+        public LogDirection Expecting { get; set; }
+    }
+
     public override IEnumerable<LogEntry> Parse(Stream stream, ParseContext context, ParseDiagnostics diagnostics,
         CancellationToken cancellationToken)
     {
@@ -67,6 +98,9 @@ public sealed partial class WebLogicOutParser : LogParserBase
         using var reader = new LineReader(stream, context.Encoding);
         Current? current = null;
         long sequence = 0;
+        var calls = new Dictionary<(string, string), RestCall>();
+        int callNo = 0;
+        string fileName = Path.GetFileName(context.SourcePath);
 
         string? line;
         while ((line = reader.ReadLine()) is not null)
@@ -112,21 +146,77 @@ public sealed partial class WebLogicOutParser : LogParserBase
             IdentifierExtractor.ExtractInto(body, ids, diagnostics);
             if (c.KeyValues is not null) AddKeyValues(c.KeyValues, ids);
             var level = c.Level;
+            string summary = c.Summary;
+            if (level == LogLevel.Unknown)
+            {
+                var jul = JulLevelRegex().Match(body);
+                level = jul.Success ? LevelDetector.FromName(jul.Groups[1].Value) : LogLevel.Info;
+                if (jul.Success) summary = jul.Groups[2].Value;
+            }
             if (level < LogLevel.Error && StatusCodeExtractor.FindExceptionName(body) is not null && c.Lines > 1)
                 level = LogLevel.Error;
+            var (direction, call) = TrackCall(c);
+            string? status = null;
+            if (direction == LogDirection.Response)
+            {
+                string payload = body[Math.Max(0, body.IndexOf(c.Summary, StringComparison.Ordinal))..];
+                status = StatusCodeExtractor.Extract(payload, diagnostics);
+                level = LevelDetector.Max(level, LevelDetector.FromStatus(status, payload, level));
+            }
             return new LogEntry
             {
+                Direction = direction,
+                Endpoint = UrlHelper.StripQuery(call?.Url),
+                Operation = UrlHelper.LastSegment(call?.Url),
+                RecordKey = call?.Key,
+                StatusCode = status,
                 SourcePath = context.SourcePath,
                 Timestamp = c.Timestamp,
                 Level = level,
                 Format = Format,
-                Summary = TextUtil.OneLine(c.Summary.Length > 0 ? c.Summary : c.FirstLine),
+                Summary = TextUtil.OneLine(summary.Length > 0 ? summary : c.FirstLine),
                 Body = body,
                 BodyLength = body.Length,
                 Tag = c.Tag,
                 ThreadId = c.Thread,
                 Identifiers = ids.ToDictionary(),
             };
+        }
+
+        // Uygulama istek ve cevabı ayrı satırlarda, START/END işaretleri arasına basar; araya başka thread'ler girer.
+        (LogDirection, RestCall?) TrackCall(Current c)
+        {
+            if (c.Thread is null || c.Tag is null) return (LogDirection.None, null);
+            var key = (c.Thread, c.Tag);
+            calls.TryGetValue(key, out var call);
+
+            if (c.Summary.StartsWith("---", StringComparison.Ordinal) && CallMarkerRegex().Match(c.Summary) is { Success: true } marker)
+            {
+                bool input = marker.Groups[1].Value is "INPUT" or "REQUEST";
+                if (marker.Groups[2].Value == "END")
+                {
+                    if (call is null) return (LogDirection.None, null);
+                    call.Expecting = LogDirection.None;
+                    if (!input) calls.Remove(key);
+                    return (LogDirection.None, null);
+                }
+                // Cevabı gelmeden yeni istek başladıysa öncekinin anahtarı yeniden kullanılmaz.
+                if (call is null || (input && call.Key is not null)) calls[key] = call = new RestCall();
+                call.Key ??= $"{fileName}#rest{++callNo}";
+                call.Expecting = input ? LogDirection.Request : LogDirection.Response;
+                return (LogDirection.None, null);
+            }
+
+            if (c.Summary.StartsWith("Request URL", StringComparison.OrdinalIgnoreCase) && CallUrlRegex().Match(c.Summary) is { Success: true } url)
+            {
+                calls[key] = new RestCall { Url = url.Groups[1].Value };
+                return (LogDirection.None, null);
+            }
+
+            if (call is null || call.Expecting == LogDirection.None) return (LogDirection.None, null);
+            var direction = call.Expecting;
+            call.Expecting = LogDirection.None;
+            return (direction, call);
         }
     }
 
@@ -138,6 +228,9 @@ public sealed partial class WebLogicOutParser : LogParserBase
             var m = BracketRegex().Match(line);
             if (!m.Success) return null;
             string rest = m.Groups[2].Value;
+            // Stdout'a yönlendirilmiş başka bir WebLogic satırı: asıl seviye ve kaynak içeridekidir.
+            int nested = rest.IndexOf("<<", StringComparison.Ordinal);
+            if (nested >= 0 && BracketRegex().Match(rest[(nested + 1)..]) is { Success: true } inner) rest = inner.Groups[2].Value;
             // <Severity> <Subsystem> <MsgId> <mesaj…; iç içe <tarih> <Warning> gibi ikinci seviye de olabilir.
             var level = LogLevel.Info;
             string? subsystem = null;
@@ -152,6 +245,11 @@ public sealed partial class WebLogicOutParser : LogParserBase
                 if (tokens <= 3) consumed = t.Index + t.Length;
             }
             string message = consumed > 0 && consumed < rest.Length ? rest[consumed..].Trim().TrimStart('<').TrimEnd('>', ' ') : rest;
+            if (message.Contains('|') && PipeRegex().Match(message) is { Success: true } pipe)
+            {
+                level = LevelDetector.FromName(pipe.Groups[1].Value);
+                subsystem = pipe.Groups[2].Value;
+            }
             var c = new Current
             {
                 FirstLine = line,
@@ -179,6 +277,37 @@ public sealed partial class WebLogicOutParser : LogParserBase
                 KeyValues = m.Groups[4].Value,
                 Tag = m.Groups[5].Value.Trim(),
                 Summary = m.Groups[6].Value,
+                Lines = 1,
+            };
+            c.Body.Append(line);
+            return c;
+        }
+
+        if (line[0] == 'j' && JsseRegex().Match(line) is { Success: true } ssl)
+        {
+            var level = LevelDetector.FromName(ssl.Groups[1].Value);
+            var c = new Current
+            {
+                FirstLine = line,
+                Timestamp = TimestampParser.Parse(ssl.Groups[3].Value),
+                Level = level == LogLevel.Unknown ? LogLevel.Trace : level,
+                Thread = ssl.Groups[2].Value.Trim(),
+                Tag = "javax.net.ssl",
+                Summary = ssl.Groups[5].Value,
+                Lines = 1,
+            };
+            c.Body.Append(line);
+            return c;
+        }
+
+        if (char.IsAsciiLetterUpper(line[0]) && JulRegex().Match(line) is { Success: true } j)
+        {
+            var c = new Current
+            {
+                FirstLine = line,
+                Timestamp = TimestampParser.Parse(j.Groups[1].Value),
+                Level = LogLevel.Unknown,
+                Tag = j.Groups[2].Value,
                 Lines = 1,
             };
             c.Body.Append(line);

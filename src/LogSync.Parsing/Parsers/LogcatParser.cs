@@ -83,6 +83,8 @@ public sealed partial class LogcatParser : LogParserBase
         public DateTimeOffset? LastTimestamp { get; set; }
         public int LastMessageLength { get; set; }
         public int Lines { get; set; }
+        /// <summary>Kutu çizgisi olmayan ilk mesaj (Netmera kutularında ilk satır yalnız "╔═══").</summary>
+        public string? Summary { get; set; }
     }
 
     private sealed class OpenHttp
@@ -209,12 +211,13 @@ public sealed partial class LogcatParser : LogParserBase
                 pending.Body.Append('\n').Append(l.Raw);
                 pending.Lines++;
                 pending.LastTimestamp = l.Timestamp;
+                pending.Summary ??= Meaningful(msg);
                 pending.LastMessageLength = l.Message.Length;
                 return;
             }
 
             if (pending is not null) output.Add(BuildNormal(pending));
-            pending = new Pending { First = l, LastTimestamp = l.Timestamp, LastMessageLength = l.Message.Length, Lines = 1 };
+            pending = new Pending { First = l, LastTimestamp = l.Timestamp, LastMessageLength = l.Message.Length, Lines = 1, Summary = Meaningful(msg) };
             pending.Body.Append(l.Raw);
         }
 
@@ -222,7 +225,7 @@ public sealed partial class LogcatParser : LogParserBase
         {
             string body = p.Body.ToString();
             var f = p.First;
-            string summary = f.Message.Trim().Length > 0 ? f.Message : f.Tag ?? body;
+            string summary = p.Summary ?? (f.Message.Trim().Length > 0 ? f.Message : f.Tag ?? body);
             return new LogEntry
             {
                 SourcePath = context.SourcePath,
@@ -245,6 +248,8 @@ public sealed partial class LogcatParser : LogParserBase
                 b.Method, b.Url, b.Status, b.DurationMs, threadId: o.First.Tid, tag: o.First.Tag, baseLevel: o.First.Level);
         }
     }
+
+    private static string? Meaningful(string message) => string.IsNullOrWhiteSpace(message) ? null : message;
 
     private static bool CanMerge(Pending p, LogcatLine l)
     {

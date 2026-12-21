@@ -10,9 +10,9 @@ public static class LevelDetector
         "FATAL" or "CRITICAL" or "EMERGENCY" or "ALERT" or "ASSERT" => LogLevel.Fatal,
         "ERROR" or "ERR" or "SEVERE" => LogLevel.Error,
         "WARNING" or "WARN" => LogLevel.Warning,
-        "INFO" or "INFORMATION" or "NOTICE" or "START" or "STOP" => LogLevel.Info,
-        "DEBUG" or "VERBOSE" => LogLevel.Debug,
-        "TRACE" => LogLevel.Trace,
+        "INFO" or "INFORMATION" or "NOTICE" or "CONFIG" or "START" or "STOP" => LogLevel.Info,
+        "DEBUG" or "VERBOSE" or "FINE" => LogLevel.Debug,
+        "TRACE" or "FINER" or "FINEST" => LogLevel.Trace,
         _ => LogLevel.Unknown
     };
 

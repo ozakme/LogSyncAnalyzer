@@ -12,26 +12,39 @@
         <FiltersPanel />
     </aside>
 
+    <div class="splitter v split-side" data-split="w-side" title="Sürükleyin; çift tık varsayılana döner"></div>
+
     <main class="results">
         @if (Session.Files.Count == 0)
         {
             <EmptyState OnOpen="OpenFilesAsync" />
         }
-        else if (Ui.ViewMode == ViewMode.ByFile)
-        {
-            <ByFileView />
-        }
         else
         {
-            <EntryTable Rows="Ui.Result.Rows" />
+            <TimelineBar />
+            <ActiveFilters />
+            <div class="results-body">
+                @if (Ui.ViewMode == ViewMode.ByFile)
+                {
+                    <ByFileView />
+                }
+                else
+                {
+                    <EntryTable Rows="Ui.Result.Rows" Source="Ui.Result" />
+                }
+            </div>
         }
     </main>
 
     <section class="detail">
         <DetailPanel />
     </section>
+    <div class="splitter @(Settings.Current.DetailPosition == "bottom" ? "h" : "v") split-detail"
+         data-split="@(Settings.Current.DetailPosition == "bottom" ? "h-detail" : "w-detail")" title="Sürükleyin; çift tık varsayılana döner"></div>
 
     <StatusBar />
+
+    <RowMenu />
 
     @if (_showExport)
     {
@@ -66,6 +79,7 @@
             _ref = DotNetObjectReference.Create(this);
             await JS.InvokeVoidAsync("logsync.registerShortcuts", _ref);
             await ApplyThemeAsync();
+            await JS.InvokeVoidAsync("logsync.setLayout", Settings.Current.Layout);
             var startupFiles = Environment.GetCommandLineArgs().Skip(1).Where(System.IO.File.Exists).ToList();
             if (startupFiles.Count > 0) Enqueue(startupFiles);
         }
@@ -92,6 +106,15 @@
     }
 
     [JSInvokable]
+    public void OnLayoutChanged(Dictionary<string, string> layout) => Settings.Update(s => s with { Layout = layout });
+
+    [JSInvokable]
+    public void OnTimelineRange(double from, double to) => Ui.SetRange(from, to);
+
+    [JSInvokable]
+    public void OnTimelineJump(double at) => Ui.JumpTo(at);
+
+    [JSInvokable]
     public async Task OnShortcut(string name)
     {
         switch (name)
@@ -101,9 +124,12 @@
             case "export": _showExport = true; break;
             case "clear-filters": Ui.ResetFilters(); break;
             case "escape":
-                if (_showExport || _showCompare) { _showExport = _showCompare = false; }
+                if (Ui.Menu is not null) Ui.CloseMenu();
+                else if (_showExport || _showCompare) { _showExport = _showCompare = false; }
                 else Ui.Select(null);
                 break;
+            case "error-next": Ui.GoToError(1); break;
+            case "error-prev": Ui.GoToError(-1); break;
             case "arrowdown":
             case "arrowup":
                 MoveSelection(name == "arrowdown" ? 1 : -1);

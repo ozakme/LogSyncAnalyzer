@@ -1,3 +1,4 @@
+using LogSync.Parsing.Extraction;
 using System.Text;
 using LogSync.Core.Abstractions;
 using LogSync.Core.Models;
@@ -214,7 +215,7 @@ public class WebLogicOutParserTests
         Assert.Equal(3, entries.Count);
         Assert.Null(entries[0].Timestamp); // dosya bir kaydın ortasından başlıyor
         var notice = entries[1];
-        Assert.Equal(new DateTimeOffset(2026, 2, 19, 14, 8, 58, 83, TimeSpan.FromHours(2)), notice.Timestamp);
+        Assert.Equal(TimestampParser.Parse("2026-02-19 14:08:58,083"), notice.Timestamp);
         Assert.Equal("Stdout", notice.Tag);
         Assert.Equal("Name=TheCustId; Value=1", notice.Summary);
         Assert.Equal(LogLevel.Error, entries[2].Level);
@@ -233,6 +234,72 @@ public class WebLogicOutParserTests
         Assert.Equal(new DateTime(2025, 12, 29, 18, 43, 16, 421), entries[0].Timestamp!.Value.DateTime);
         Assert.Equal(LogLevel.Error, entries[1].Level);
         Assert.Contains("Svc.java", entries[1].Body);
+    }
+
+    [Fact]
+    public void Rest_call_blocks_become_request_and_response_per_thread()
+    {
+        const string c = "com.example.RestUtil: ";
+        string L(int ms, int thread, string msg) => $"2025-12-29 18:43:16,{ms:000} INFO  [worker-{thread}]  {c}{msg}\n";
+        var log = L(1, 1, "Request URL : http://host/svc/Rest/InquireA?x=1") + L(2, 1, "------INPUT-------START----- ")
+                  + L(3, 2, "Request URL : http://host/svc/Rest/InquireB") + L(4, 1, "{\"a\":1}") + L(5, 1, "------INPUT-------END----- ")
+                  + L(6, 2, "------INPUT-------START----- ") + L(7, 2, "{\"b\":2}") + L(8, 2, "------INPUT-------END----- ")
+                  + L(9, 1, "ara kayıt") + L(10, 2, "------OUTPUT-------START----- ") + L(11, 2, "{\"ReturnCode\" : 0}")
+                  + L(12, 2, "------OUTPUT-------END----- ") + L(13, 1, "------OUTPUT-------START----- ")
+                  + L(14, 1, "{\"status\":\"ERROR\"}") + L(15, 1, "------OUTPUT-------END----- ");
+        var (entries, _) = Parse(new WebLogicOutParser(), log);
+        Assert.Equal(15, entries.Count);
+        var calls = entries.Where(e => e.Direction != LogDirection.None).ToList();
+        Assert.Equal(["InquireA", "InquireB", "InquireB", "InquireA"], calls.Select(e => e.Operation));
+        Assert.Equal([LogDirection.Request, LogDirection.Request, LogDirection.Response, LogDirection.Response], calls.Select(e => e.Direction));
+        Assert.Equal(calls[0].RecordKey, calls[3].RecordKey);
+        Assert.Equal(calls[1].RecordKey, calls[2].RecordKey);
+        Assert.NotEqual(calls[0].RecordKey, calls[1].RecordKey);
+        Assert.Equal("http://host/svc/Rest/InquireA", calls[0].Endpoint);
+        Assert.Equal("0", calls[2].StatusCode);
+        Assert.Equal(LogLevel.Error, calls[3].Level);
+    }
+
+    [Fact]
+    public void Unanswered_rest_call_does_not_take_the_next_response()
+    {
+        string L(string msg) => $"2025-12-29 18:43:16,001 INFO  [w-1]  com.example.RestUtil: {msg}\n";
+        var log = L("------INPUT-------START-----") + L("{\"n\":1}") + L("------INPUT-------END-----")
+                  + L("------INPUT-------START-----") + L("{\"n\":2}") + L("------INPUT-------END-----")
+                  + L("------OUTPUT-------START-----") + L("{\"r\":2}") + L("------OUTPUT-------END-----");
+        var calls = Parse(new WebLogicOutParser(), log).Entries.Where(e => e.Direction != LogDirection.None).ToList();
+        Assert.Equal(3, calls.Count);
+        Assert.NotEqual(calls[0].RecordKey, calls[2].RecordKey);
+        Assert.Equal(calls[1].RecordKey, calls[2].RecordKey);
+    }
+
+    [Fact]
+    public void Ssl_debug_and_java_util_logging_lines_are_separate_entries()
+    {
+        const string log = "2025-12-29 18:43:17,000 INFO  [w-1]  com.example.Svc: önce\n"
+            + "javax.net.ssl|WARNING|7E|[ACTIVE] ExecuteThread: '9' for queue: 'x'|2025-12-29 18:43:17.123 EET|SSLSocketImpl.java:115|uyarı (\n  ayrıntı\n)\n"
+            + "Dec 29, 2025 6:47:00 PM weblogic.wsee.WseeCoreMessages errorLogException\nSEVERE: çağrı hatası\n";
+        var (entries, _) = Parse(new WebLogicOutParser(), log);
+        Assert.Equal(3, entries.Count);
+        Assert.Equal("javax.net.ssl", entries[1].Tag);
+        Assert.Equal(LogLevel.Warning, entries[1].Level);
+        Assert.Contains("ayrıntı", entries[1].Body);
+        Assert.Equal(TimestampParser.Parse("2025-12-29 18:43:17.123"), entries[1].Timestamp);
+        Assert.Equal(LogLevel.Error, entries[2].Level);
+        Assert.Equal("çağrı hatası", entries[2].Summary);
+    }
+
+    [Fact]
+    public void Stdout_wrapped_lines_use_inner_level_and_source()
+    {
+        const string head = "<Feb 19, 2026 2:08:58,083 PM EET> <Notice> <Stdout> <BEA-000000> ";
+        var log = head + "<FATAL Error Id: 1|null|ERROR|APP.SCHEDULING|com.example.Util|run|NA|null>\n"
+                  + head + "<FATAL 1|null|DEBUG|APP.ESB|com.example.Esb|send|NA|x>\n"
+                  + head + "<<Feb 19, 2026 2:08:58,080 PM EET> <Warning> <oracle.adf> <ADFC-52024> <bean tekrar>>\n";
+        var (entries, _) = Parse(new WebLogicOutParser(), log);
+        Assert.Equal([LogLevel.Error, LogLevel.Debug, LogLevel.Warning], entries.Select(e => e.Level));
+        Assert.Equal(["APP.SCHEDULING", "APP.ESB", "oracle.adf"], entries.Select(e => e.Tag));
+        Assert.Equal("bean tekrar", entries[2].Summary);
     }
 }
 

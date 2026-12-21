@@ -6,6 +6,23 @@ namespace LogSync.App.Services;
 
 public enum ViewMode { Timeline, ByFile }
 
+/// <summary>İzlenen akış: <paramref name="Key"/> null ise dosyadaki thread, doluysa o kimlik (ör. Session).</summary>
+public sealed record FollowTarget(string SourcePath, string? Key, string Value)
+{
+    public static FollowTarget? Thread(LogEntry e) =>
+        string.IsNullOrWhiteSpace(e.ThreadId) ? null : new(e.SourcePath, null, e.ThreadId);
+
+    public static FollowTarget? Session(LogEntry e)
+    {
+        foreach (var (key, values) in e.Identifiers)
+            if (key.Contains("session", StringComparison.OrdinalIgnoreCase) && values.Count > 0)
+                return new(e.SourcePath, key, values[0]);
+        return null;
+    }
+}
+
+public sealed record RowMenuState(EntryRow Row, double X, double Y);
+
 /// <summary>
 /// Ekranın durumu: filtreler, son arama sonucu, seçim. Filtre değişince aramayı
 /// 250 ms gecikmeyle (debounce) yeniden çalıştırır; yeni istek eskisini iptal eder.
@@ -39,11 +56,24 @@ public sealed class UiState : IDisposable
     public DateOnly? DateFrom { get; set; }
     public DateOnly? DateTo { get; set; }
     public bool OnlyMatches { get; set; } = true;
+    public List<string> HiddenSources { get; } = new();
+    public string? OnlySource { get; private set; }
+    public FollowTarget? Follow { get; private set; }
+    public (DateTimeOffset From, DateTimeOffset To)? Range { get; private set; }
+    public bool HasViewFilters => HiddenSources.Count > 0 || OnlySource is not null || Follow is not null || Range is not null;
+
+    private (bool OnlyMatches, LogLevel[] Levels, LogDirection[] Directions)? _beforeFollow;
+    private bool _scrollToSelected;
     public bool PairAware { get; set; }
 
     // ── Görünüm ──
     public ViewMode ViewMode { get; set; } = ViewMode.Timeline;
     public EntrySearchResult Result { get; private set; } = EntrySearchResult.Empty;
+    /// <summary>Listelenen kayıtların zaman çizelgesi; her aramada bir kez hesaplanır.</summary>
+    public TimelineHistogram? Timeline { get; private set; }
+
+    /// <summary>Açık sağ tık menüsü.</summary>
+    public RowMenuState? Menu { get; private set; }
     public bool IsSearching { get; private set; }
     public TimeSpan LastSearchTime { get; private set; }
     public EntryRow? Selected { get; private set; }
@@ -96,6 +126,125 @@ public sealed class UiState : IDisposable
         TimeFrom = TimeTo = null;
         DateFrom = DateTo = null;
         OnlyMatches = true;
+        HiddenSources.Clear();
+        OnlySource = null;
+        Follow = null;
+        _beforeFollow = null;
+        Range = null;
+        Refresh();
+    }
+
+    public void OpenMenu(EntryRow row, double x, double y)
+    {
+        Select(row);
+        Menu = new RowMenuState(row, x, y);
+        Changed?.Invoke();
+    }
+
+    public void CloseMenu()
+    {
+        if (Menu is null) return;
+        Menu = null;
+        Changed?.Invoke();
+    }
+
+    public void HideSource(string source)
+    {
+        if (!HiddenSources.Contains(source)) HiddenSources.Add(source);
+        if (OnlySource == source) OnlySource = null;
+        RefreshKeepingPosition();
+    }
+
+    public void UnhideSource(string source) { HiddenSources.Remove(source); RefreshKeepingPosition(); }
+    public void ShowOnlySource(string? source) { OnlySource = source; RefreshKeepingPosition(); }
+
+    /// <summary>
+    /// Thread'in ya da oturumun tüm akışını açar. Akış bölünmesin diye seviye/yön filtresi ve "Sadece eşleşenler"
+    /// geçici olarak kapanır; izleme bitince geri gelir.
+    /// </summary>
+    public void StartFollow(FollowTarget target)
+    {
+        _beforeFollow ??= (OnlyMatches, Levels.ToArray(), Directions.ToArray());
+        Follow = target;
+        OnlyMatches = false;
+        Levels.Clear();
+        Directions.Clear();
+        RefreshKeepingPosition();
+    }
+
+    public void StopFollow()
+    {
+        Follow = null;
+        if (_beforeFollow is { } old)
+        {
+            OnlyMatches = old.OnlyMatches;
+            Levels.Clear();
+            Levels.UnionWith(old.Levels);
+            Directions.Clear();
+            Directions.UnionWith(old.Directions);
+            _beforeFollow = null;
+        }
+        RefreshKeepingPosition();
+    }
+
+    /// <summary>Çizelgede sürüklenen 0–1 aralığını zaman filtresi yapar.</summary>
+    public void SetRange(double from, double to)
+    {
+        if (Timeline is not { } t) return;
+        Range = (t.At(Math.Min(from, to)), t.At(Math.Max(from, to)));
+        RefreshKeepingPosition();
+    }
+
+    public void ClearRange()
+    {
+        if (Range is null) return;
+        Range = null;
+        RefreshKeepingPosition();
+    }
+
+    /// <summary>Çizelgede tıklanan zamandan sonraki ilk kayda gider.</summary>
+    public void JumpTo(double fraction)
+    {
+        if (Timeline is not { } t) return;
+        var at = t.At(fraction);
+        if (Result.Rows.FirstOrDefault(r => r.Entry.Timestamp >= at) is { } row) SelectAndScroll(row);
+    }
+
+    /// <summary>Listedeki sonraki (+1) ya da önceki (−1) hataya gider; sona gelince baştan sürer.</summary>
+    public void GoToError(int step)
+    {
+        var rows = Result.Rows;
+        if (Result.ErrorRows == 0)
+        {
+            ShowToast("Listede hata kaydı yok.");
+            return;
+        }
+        int start = -1;
+        if (Selected is { } sel)
+            for (int i = 0; i < rows.Count; i++)
+                if (rows[i].Entry.Id == sel.Entry.Id) { start = i; break; }
+        if (start < 0 && step < 0) start = rows.Count;
+        for (int k = 1; k <= rows.Count; k++)
+        {
+            int raw = start + step * k;
+            int i = ((raw % rows.Count) + rows.Count) % rows.Count;
+            if (rows[i].Entry.Level < LogLevel.Error) continue;
+            if (raw != i) ShowToast(step > 0 ? "Listenin başına dönüldü." : "Listenin sonuna dönüldü.");
+            SelectAndScroll(rows[i]);
+            return;
+        }
+    }
+
+    private void SelectAndScroll(EntryRow row)
+    {
+        ScrollTarget = row.Entry.Id;
+        Select(row);
+    }
+
+    private void RefreshKeepingPosition()
+    {
+        Menu = null;
+        _scrollToSelected = true;
         Refresh();
     }
 
@@ -249,7 +398,13 @@ public sealed class UiState : IDisposable
         {
             Keywords = Keywords.ToArray(),
             Excludes = Excludes.ToArray(),
-            Levels = Levels.Count > 0 ? Levels.ToHashSet() : null,
+            Levels = Levels.Count > 0 ? WithNeighbours(Levels) : null,
+            HiddenSources = HiddenSources.Count > 0 ? HiddenSources.ToHashSet() : null,
+            OnlySource = OnlySource,
+            Thread = Follow is { Key: null } th ? (th.SourcePath, th.Value) : null,
+            Identifier = Follow is { Key: { } key } f ? (key, f.Value) : null,
+            InstantFrom = Range?.From,
+            InstantTo = Range?.To,
             Directions = Directions.Count > 0 ? Directions.ToHashSet() : null,
             Files = selectedFiles.Count < allFiles ? selectedFiles : null,
             TimeFrom = TimeFrom,
@@ -261,6 +416,15 @@ public sealed class UiState : IDisposable
         };
     }
 
+    /// <summary>Düğmesi olmayan seviyeler en yakınıyla gelir: Error → Fatal, Debug → Trace.</summary>
+    private static HashSet<LogLevel> WithNeighbours(HashSet<LogLevel> levels)
+    {
+        var set = levels.ToHashSet();
+        if (set.Contains(LogLevel.Error)) set.Add(LogLevel.Fatal);
+        if (set.Contains(LogLevel.Debug)) set.Add(LogLevel.Trace);
+        return set;
+    }
+
     private async Task RunSearchAsync()
     {
         var version = Interlocked.Increment(ref _searchVersion);
@@ -270,10 +434,13 @@ public sealed class UiState : IDisposable
         try
         {
             var result = await _session.SearchAsync(BuildQuery());
+            var timeline = result is null ? null : TimelineHistogram.Build(result.Rows);
             if (result is null || version != Volatile.Read(ref _searchVersion))
                 return; // daha yeni bir arama var
 
+            var before = Selected?.Entry.Timestamp;
             Result = result;
+            Timeline = timeline;
             LastSearchTime = sw.Elapsed;
             if (Selected is not null)
             {
@@ -284,6 +451,10 @@ public sealed class UiState : IDisposable
                 if (Selected?.Partner is null) PartnerShown = false;
                 if (Selected is null) Candidates = null;
             }
+            // Seçili kayıt gizlendiyse liste başa atlamasın: aynı andaki en yakın kayda kaydır.
+            if (_scrollToSelected)
+                ScrollTarget = (Selected ?? result.Rows.FirstOrDefault(r => r.Entry.Timestamp >= before))?.Entry.Id;
+            _scrollToSelected = false;
         }
         catch (Exception ex)
         {

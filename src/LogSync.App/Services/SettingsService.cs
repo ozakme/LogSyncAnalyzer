@@ -11,6 +11,8 @@ public sealed record AppSettings
     public bool PairAware { get; init; } = true;
     /// <summary>Disk tasarrufu: daha küçük indeks, sık geçen terimlerde daha yavaş arama.</summary>
     public bool CompactIndex { get; init; }
+    /// <summary>Kullanıcının sürükleyerek ayarladığı panel ve sütun boyutları (CSS değişkeni → değer).</summary>
+    public Dictionary<string, string> Layout { get; init; } = [];
     public int DetailHighlightLimit { get; init; } = 300_000;
 }
 

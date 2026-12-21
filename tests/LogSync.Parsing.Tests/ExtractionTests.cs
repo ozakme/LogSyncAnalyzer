@@ -41,6 +41,13 @@ public class ExtractionTests
         Assert.False(IdentifierExtractor.Extract(value).ContainsKey(IdentifierKeys.Gsm));
     }
 
+    [Theory]
+    [InlineData("{\"ReturnCode\" : 1031, \"TransactionId\" : null}")]
+    [InlineData("kod 1 transactionId=NULL")]
+    [InlineData("kod 1 transactionId: undefined")]
+    public void Null_text_is_not_an_identifier(string text)
+        => Assert.False(IdentifierExtractor.Extract(text).ContainsKey(IdentifierKeys.TransactionId));
+
     [Fact]
     public void Guid_is_normalised_and_zero_guid_skipped()
     {
@@ -89,7 +96,8 @@ public class ExtractionTests
         Assert.Equal(TimeSpan.FromHours(3), TimestampParser.Parse("Sun Mar 01 20:24:53 GMT+03:00 2026")!.Value.Offset);
         var wl = TimestampParser.Parse("Feb 19, 2026 2:08:58,083 PM EET")!.Value;
         Assert.Equal(new DateTime(2026, 2, 19, 14, 8, 58, 83), wl.DateTime);
-        Assert.Equal(TimeSpan.FromHours(2), wl.Offset);
+        Assert.Equal(TimeZoneInfo.Local.GetUtcOffset(wl.DateTime), wl.Offset); // EET etiketi yerel saattir
+        Assert.Equal(wl.DateTime.Date, TimestampParser.Parse("2026-02-19 14:08:58.083 EET")!.Value.Date);
         var local = TimestampParser.Parse("2026-03-03 22:35:12,123")!.Value;
         Assert.Equal(new DateTime(2026, 3, 3, 22, 35, 12, 123), local.DateTime);
         Assert.Equal(TimeZoneInfo.Local.GetUtcOffset(local.DateTime), local.Offset);

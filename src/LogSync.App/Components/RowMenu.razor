@@ -1,0 +1,31 @@
+@inherits StateComponent
+
+@if (Ui.Menu is { } menu)
+{
+    var row = menu.Row;
+    var source = EntrySource.Of(row.Entry, row.Exchange);
+    <div class="menu-backdrop" @onclick="Ui.CloseMenu" @oncontextmenu="Ui.CloseMenu" @oncontextmenu:preventDefault="true"></div>
+    <div class="menu" role="menu" style="@Position(menu)">
+        @if (source is not null)
+        {
+            <div class="menu-head" title="@source">@Display.Source(source)</div>
+            <button role="menuitem" @onclick="() => Ui.HideSource(source)">Bu kaynağı gizle</button>
+            <button role="menuitem" @onclick="() => Ui.ShowOnlySource(source)">Yalnız bunu göster</button>
+            <hr />
+        }
+        @if (FollowTarget.Thread(row.Entry) is { } thread)
+        {
+            <button role="menuitem" title="@thread.Value" @onclick="() => Ui.StartFollow(thread)">Thread'i izle</button>
+        }
+        @if (FollowTarget.Session(row.Entry) is { } session)
+        {
+            <button role="menuitem" title="@session.Value" @onclick="() => Ui.StartFollow(session)">Oturumu izle</button>
+        }
+        <button role="menuitem" @onclick="() => { Ui.CloseMenu(); Ui.FindRelated(row.Exchange); }">İlişkilileri bul</button>
+    </div>
+}
+
+@code {
+    private static string Position(RowMenuState m) => string.Create(System.Globalization.CultureInfo.InvariantCulture,
+        $"left:min({m.X:0}px, calc(100vw - 250px));top:min({m.Y:0}px, calc(100vh - 220px))");
+}
