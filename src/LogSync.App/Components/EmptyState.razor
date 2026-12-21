@@ -1,0 +1,17 @@
+<div class="empty">
+    <div class="empty-card" @onclick="OnOpen">
+        <div class="empty-icon">⇪</div>
+        <h2>Log dosyalarını buraya bırakın</h2>
+        <p>ya da tıklayıp seçin (Ctrl+O)</p>
+        <p class="muted">svclog · DB export XML · JSON · logcat · OkHttp · Charles · API test · WebLogic .out · düz metin</p>
+    </div>
+    <ul class="empty-tips">
+        <li><b>Request/response çiftleri</b> otomatik eşleştirilir; aranan kimlik tek tarafta olsa da çift birlikte gelir.</li>
+        <li>Birden çok anahtar kelime <b>VEYA</b> ile aranır; çıkarılacak kelimeler ayrıca girilir.</li>
+        <li>Veriler yalnızca bu bilgisayarda işlenir; uygulama ağa bağlanmaz.</li>
+    </ul>
+</div>
+
+@code {
+    [Parameter] public EventCallback OnOpen { get; set; }
+}

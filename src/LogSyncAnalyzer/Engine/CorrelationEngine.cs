@@ -91,7 +91,7 @@ namespace LogSyncAnalyzer.Engine
                 if (!matched && log.Message.Contains(keyword, StringComparison.OrdinalIgnoreCase))
                     matched = true;
 
-                if (!matched && log.Endpoint != null && log.Endpoint.Contains(keyword, StringComparison.OrdinalIgnoreCase))
+                if (!matched && log.EndpointOrTag != null && log.EndpointOrTag.Contains(keyword, StringComparison.OrdinalIgnoreCase))
                     matched = true;
 
                 if (matched) count++;

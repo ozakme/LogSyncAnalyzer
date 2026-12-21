@@ -1,0 +1,352 @@
+<Window x:Class="LogSyncAnalyzer.Windows.CompareWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Dosya Karsilastirma — Diff + Metrik"
+        Height="680" Width="1100"
+        MinHeight="450" MinWidth="800"
+        WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource BackgroundDarkBrush}"
+        Foreground="{DynamicResource TextPrimaryBrush}"
+        UseLayoutRounding="True" SnapsToDevicePixels="True"
+        TextOptions.TextFormattingMode="Display"
+        TextOptions.TextRenderingMode="ClearType">
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="26"/>
+        </Grid.RowDefinitions>
+
+        <!-- Başlık -->
+        <Border Grid.Row="0" Background="{DynamicResource BackgroundMediumBrush}"
+                BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1" Padding="14,10">
+            <StackPanel>
+                <TextBlock Text="Dosya Karsilastirma Araci" FontSize="14" FontWeight="Bold"
+                           Foreground="{DynamicResource TextPrimaryBrush}"/>
+                <TextBlock x:Name="TxtFilesInfo" FontSize="10"
+                           Foreground="{DynamicResource TextMutedBrush}" Margin="0,2,0,0"/>
+            </StackPanel>
+        </Border>
+
+        <!-- Tab -->
+        <TabControl Grid.Row="1" Background="Transparent" BorderThickness="0"
+                    Foreground="{DynamicResource TextPrimaryBrush}" Margin="6">
+
+            <!-- Diff Tab -->
+            <TabItem Header="🔀 Diff (Satır Karşılaştırma)" FontSize="12">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+
+                    <!-- Açıklama -->
+                    <Border Grid.Row="0" Background="{DynamicResource BackgroundMediumBrush}"
+                            BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1" Padding="12,6">
+                        <TextBlock FontSize="10" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap">
+                            <Run Text="Her satır, "/>
+                            <Run Text="aynı endpoint + HTTP kodu + tip (req/res)" FontWeight="SemiBold"
+                                 Foreground="{DynamicResource TextPrimaryBrush}"/>
+                            <Run Text=" anahtarına göre gruplanıyor."/>
+                            <LineBreak/>
+                            <Run Text="✔ Ortak" Foreground="{DynamicResource AccentGreenBrush}" FontWeight="SemiBold"/>
+                            <Run Text=" = tüm dosyalarda var,"/>
+                            <Run Text=" ◐ Kısmi" Foreground="{DynamicResource AccentOrangeBrush}" FontWeight="SemiBold"/>
+                            <Run Text=" = bazı dosyalarda var,"/>
+                            <Run Text=" ⚠ Tek Dosyada" Foreground="{DynamicResource AccentRedBrush}" FontWeight="SemiBold"/>
+                            <Run Text=" = yalnızca tek bir dosyada bulunur."/>
+                        </TextBlock>
+                    </Border>
+
+                    <!-- Filter Bar -->
+                    <Border Grid.Row="1" Background="{DynamicResource BackgroundMediumBrush}"
+                            Padding="8,6" Margin="0,0,0,4">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="Göster:" Foreground="{DynamicResource TextSecondaryBrush}"
+                                       FontSize="10" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                            <CheckBox x:Name="ChkShowCommon" Content="✔ Ortak" IsChecked="True"
+                                      Foreground="{DynamicResource AccentGreenBrush}" FontSize="11"
+                                      Margin="0,0,10,0" Checked="DiffFilter_Changed" Unchecked="DiffFilter_Changed"/>
+                            <CheckBox x:Name="ChkShowPartial" Content="◐ Kısmi" IsChecked="True"
+                                      Foreground="{DynamicResource AccentOrangeBrush}" FontSize="11"
+                                      Margin="0,0,10,0" Checked="DiffFilter_Changed" Unchecked="DiffFilter_Changed"/>
+                            <CheckBox x:Name="ChkShowOnlyIn" Content="⚠ Tek Dosyada" IsChecked="True"
+                                      Foreground="{DynamicResource AccentRedBrush}" FontSize="11"
+                                      Margin="0,0,10,0" Checked="DiffFilter_Changed" Unchecked="DiffFilter_Changed"/>
+                            <Separator Margin="6,0" Background="{DynamicResource BorderBrush}" Width="1"/>
+                            <CheckBox x:Name="ChkSplitMode" Content="📐 Split (her dosya ayrı kolon)"
+                                      IsChecked="True"
+                                      Foreground="{DynamicResource TextPrimaryBrush}" FontSize="11"
+                                      Margin="0,0,10,0" Checked="SplitMode_Changed" Unchecked="SplitMode_Changed"
+                                      ToolTip="Kapalıyken tek 'Dosya Başına Sayılar' sütunu gösterilir; açıkken her dosya kendi sütununa düşer."/>
+                            <TextBlock x:Name="TxtDiffSummary" Foreground="{DynamicResource TextMutedBrush}"
+                                       FontSize="10" VerticalAlignment="Center" Margin="15,0,0,0"/>
+                        </StackPanel>
+                    </Border>
+
+                    <DataGrid Grid.Row="2" x:Name="DiffGrid"
+                              AutoGenerateColumns="False" IsReadOnly="True"
+                              EnableRowVirtualization="True" VirtualizingPanel.IsVirtualizing="True"
+                              VirtualizingPanel.VirtualizationMode="Recycling"
+                              GridLinesVisibility="Horizontal"
+                              HorizontalGridLinesBrush="{DynamicResource BorderBrush}"
+                              Background="Transparent" Foreground="{DynamicResource TextPrimaryBrush}"
+                              BorderThickness="0" RowHeaderWidth="0" FontSize="11">
+                        <DataGrid.ColumnHeaderStyle>
+                            <Style TargetType="DataGridColumnHeader">
+                                <Setter Property="Background" Value="{DynamicResource BackgroundLightBrush}"/>
+                                <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
+                                <Setter Property="FontSize" Value="10.5"/><Setter Property="FontWeight" Value="SemiBold"/>
+                                <Setter Property="Padding" Value="8,6"/>
+                                <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}"/>
+                                <Setter Property="BorderThickness" Value="0,0,0,1"/>
+                            </Style>
+                        </DataGrid.ColumnHeaderStyle>
+                        <DataGrid.RowStyle>
+                            <Style TargetType="DataGridRow">
+                                <Setter Property="Background" Value="Transparent"/>
+                                <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding Status}" Value="Common">
+                                        <Setter Property="Background"><Setter.Value><SolidColorBrush Color="#2ECC71" Opacity="0.08"/></Setter.Value></Setter>
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding Status}" Value="Partial">
+                                        <Setter Property="Background"><Setter.Value><SolidColorBrush Color="#F4A261" Opacity="0.10"/></Setter.Value></Setter>
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding Status}" Value="OnlyIn">
+                                        <Setter Property="Background"><Setter.Value><SolidColorBrush Color="#E63946" Opacity="0.15"/></Setter.Value></Setter>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </DataGrid.RowStyle>
+                        <DataGrid.CellStyle>
+                            <Style TargetType="DataGridCell">
+                                <Setter Property="Padding" Value="6,4"/>
+                                <Setter Property="BorderThickness" Value="0"/>
+                                <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+                                <Setter Property="Template">
+                                    <Setter.Value>
+                                        <ControlTemplate TargetType="DataGridCell">
+                                            <Border Padding="{TemplateBinding Padding}" Background="{TemplateBinding Background}">
+                                                <ContentPresenter VerticalAlignment="Center"/>
+                                            </Border>
+                                        </ControlTemplate>
+                                    </Setter.Value>
+                                </Setter>
+                            </Style>
+                        </DataGrid.CellStyle>
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Durum" Binding="{Binding StatusLabel}" Width="130"/>
+                            <DataGridTextColumn Header="Tip" Binding="{Binding Type}" Width="70"/>
+                            <DataGridTextColumn Header="HTTP" Binding="{Binding StatusCode}" Width="60"/>
+                            <DataGridTextColumn Header="Endpoint" Binding="{Binding EndpointOrTag}" Width="260">
+                                <DataGridTextColumn.ElementStyle>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+                                        <Setter Property="Foreground" Value="{DynamicResource AccentBlueBrush}"/>
+                                    </Style>
+                                </DataGridTextColumn.ElementStyle>
+                            </DataGridTextColumn>
+                            <!-- Per-file sayı sütunları runtime'da BuildDiffColumns() tarafından bu noktadan sonra eklenir. -->
+                            <!-- Split kapalıyken tek 'Dosya Başına Sayılar' sütunu, açıkken her dosya ayrı sütun. -->
+                            <DataGridTextColumn Header="Özet" Binding="{Binding Summary}" Width="*">
+                                <DataGridTextColumn.ElementStyle>
+                                    <Style TargetType="TextBlock"><Setter Property="TextTrimming" Value="CharacterEllipsis"/></Style>
+                                </DataGridTextColumn.ElementStyle>
+                            </DataGridTextColumn>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </Grid>
+            </TabItem>
+
+            <!-- Metric Tab -->
+            <TabItem Header="📊 Metrik Ozet" FontSize="12">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+
+                    <!-- Açıklama banner'ı: kartlar ve endpoint tablosu neye göre hesaplanıyor? -->
+                    <Border Grid.Row="0" Background="{DynamicResource BackgroundMediumBrush}"
+                            BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1"
+                            Padding="12,8" Margin="0,0,0,0">
+                        <StackPanel>
+                            <TextBlock FontSize="11" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource TextPrimaryBrush}">
+                                Metrik özet — neye göre hesaplanıyor?
+                            </TextBlock>
+                            <TextBlock FontSize="10" Foreground="{DynamicResource TextSecondaryBrush}"
+                                       TextWrapping="Wrap" Margin="0,4,0,0">
+                                <Run Text="• Her dosya için ayrı kart:"/>
+                                <Run Text=" seçili dosyanın TÜM log kayıtları sayılır (ana penceredeki tarih/saat filtresi uygulanmış haliyle). Toplam, Error/Warning/Info seviye dağılımı, Request/Response tipi ve HTTP 2xx/4xx-5xx dağılımı tek tek hesaplanır." FontWeight="Normal"/>
+                                <LineBreak/>
+                                <Run Text="• Hata / Başarı oranı:"/>
+                                <Run Text=" Dosyadaki response tipindeki kayıtlar üzerinden hesaplanır (2xx=başarı, 4xx/5xx=hata). Response yoksa 0 gösterilir." FontWeight="Normal"/>
+                                <LineBreak/>
+                                <Run Text="• Endpoint kırılımı:"/>
+                                <Run Text=" Tüm dosyaları kapsayan endpoint × dosya çapraz tablosudur. Aynı endpoint'in her dosyada kaç kez çağrıldığını ve kaç hata döndüğünü gösterir; bu şekilde regresyonları hızlıca fark edebilirsiniz." FontWeight="Normal"/>
+                            </TextBlock>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Dosya Metrikleri (Card Bazlı) -->
+                    <ItemsControl Grid.Row="1" x:Name="FileMetricItems" Margin="6,6,6,0">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate><WrapPanel Orientation="Horizontal"/></ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Background="{DynamicResource BackgroundMediumBrush}"
+                                        BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
+                                        CornerRadius="6" Padding="10" Margin="4" MinWidth="260"
+                                        ToolTip="Bu kart yalnızca bu dosyanın logları üzerinden hesaplanmıştır (filtreler uygulanmış halde).">
+                                    <StackPanel>
+                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                                            <TextBlock Text="📄 " FontSize="12"/>
+                                            <TextBlock Text="{Binding FileName}" FontSize="12" FontWeight="Bold"
+                                                       Foreground="{DynamicResource AccentBlueBrush}"
+                                                       TextTrimming="CharacterEllipsis" MaxWidth="220"/>
+                                        </StackPanel>
+                                        <UniformGrid Columns="2" Margin="0,0,0,4">
+                                            <TextBlock Text="Toplam:" Foreground="{DynamicResource TextMutedBrush}" FontSize="10"/>
+                                            <TextBlock Text="{Binding Total}" Foreground="{DynamicResource TextPrimaryBrush}" FontSize="10" FontWeight="SemiBold"/>
+                                            <TextBlock Text="Error:" Foreground="{DynamicResource AccentRedBrush}" FontSize="10"/>
+                                            <TextBlock Text="{Binding ErrorCount}" Foreground="{DynamicResource AccentRedBrush}" FontSize="10" FontWeight="SemiBold"/>
+                                            <TextBlock Text="Warning:" Foreground="{DynamicResource AccentOrangeBrush}" FontSize="10"/>
+                                            <TextBlock Text="{Binding WarningCount}" Foreground="{DynamicResource AccentOrangeBrush}" FontSize="10" FontWeight="SemiBold"/>
+                                            <TextBlock Text="Info:" Foreground="{DynamicResource AccentBlueBrush}" FontSize="10"/>
+                                            <TextBlock Text="{Binding InfoCount}" Foreground="{DynamicResource AccentBlueBrush}" FontSize="10" FontWeight="SemiBold"/>
+                                            <TextBlock Text="Req:" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="10"/>
+                                            <TextBlock Text="{Binding RequestCount}" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="10" FontWeight="SemiBold"/>
+                                            <TextBlock Text="Resp:" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="10"/>
+                                            <TextBlock Text="{Binding ResponseCount}" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="10" FontWeight="SemiBold"/>
+                                            <TextBlock Text="2xx:" Foreground="{DynamicResource AccentGreenBrush}" FontSize="10"/>
+                                            <TextBlock Text="{Binding SuccessCount}" Foreground="{DynamicResource AccentGreenBrush}" FontSize="10" FontWeight="SemiBold"/>
+                                            <TextBlock Text="4xx/5xx:" Foreground="{DynamicResource AccentRedBrush}" FontSize="10"/>
+                                            <TextBlock Text="{Binding FailureCount}" Foreground="{DynamicResource AccentRedBrush}" FontSize="10" FontWeight="SemiBold"/>
+                                        </UniformGrid>
+                                        <Border Background="{DynamicResource BackgroundDarkBrush}"
+                                                BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
+                                                CornerRadius="3" Padding="6,3" Margin="0,4,0,0">
+                                            <StackPanel>
+                                                <TextBlock Foreground="{DynamicResource TextMutedBrush}" FontSize="9"
+                                                           ToolTip="Response tipindeki kayıtlar içindeki 4xx+5xx yüzdesi">
+                                                    <Run Text="Hata Oranı: "/>
+                                                    <Run Text="{Binding ErrorRate, Mode=OneWay, StringFormat={}{0:F1}%}"
+                                                         Foreground="{DynamicResource AccentRedBrush}" FontWeight="SemiBold"/>
+                                                </TextBlock>
+                                                <TextBlock Foreground="{DynamicResource TextMutedBrush}" FontSize="9"
+                                                           ToolTip="Response tipindeki kayıtlar içindeki 2xx yüzdesi">
+                                                    <Run Text="Başarı Oranı: "/>
+                                                    <Run Text="{Binding SuccessRate, Mode=OneWay, StringFormat={}{0:F1}%}"
+                                                         Foreground="{DynamicResource AccentGreenBrush}" FontWeight="SemiBold"/>
+                                                </TextBlock>
+                                            </StackPanel>
+                                        </Border>
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+
+                    <!-- Endpoint Kırılımı -->
+                    <Border Grid.Row="2" Background="{DynamicResource BackgroundMediumBrush}"
+                            BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
+                            CornerRadius="4" Margin="10" Padding="0">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="*"/>
+                            </Grid.RowDefinitions>
+                            <StackPanel Grid.Row="0" Orientation="Vertical" Margin="10,8">
+                                <TextBlock Text="📍 Endpoint Kırılımı"
+                                           FontSize="11" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                <TextBlock FontSize="9" Foreground="{DynamicResource TextMutedBrush}"
+                                           TextWrapping="Wrap" Margin="0,2,0,0">
+                                    Tüm dosyalardaki kayıtlar, endpoint (URL path / tag) üzerine gruplanarak sayılır.
+                                    Her dosya için iki sütun gösterilir: "Çağrı" = o dosyadaki toplam kayıt, "Hata" =
+                                    4xx/5xx ya da Error seviyesindeki kayıt sayısı. Böylece dosyalar yan yana
+                                    karşılaştırılabilir.
+                                </TextBlock>
+                            </StackPanel>
+                            <DataGrid Grid.Row="1" x:Name="EndpointGrid"
+                                      AutoGenerateColumns="False" IsReadOnly="True"
+                                      GridLinesVisibility="Horizontal"
+                                      HorizontalGridLinesBrush="{DynamicResource BorderBrush}"
+                                      Background="Transparent" Foreground="{DynamicResource TextPrimaryBrush}"
+                                      BorderThickness="0" RowHeaderWidth="0" FontSize="11"
+                                      AlternationCount="2">
+                                <DataGrid.ColumnHeaderStyle>
+                                    <Style TargetType="DataGridColumnHeader">
+                                        <Setter Property="Background" Value="{DynamicResource BackgroundLightBrush}"/>
+                                        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
+                                        <Setter Property="FontSize" Value="10"/><Setter Property="FontWeight" Value="SemiBold"/>
+                                        <Setter Property="Padding" Value="6,4"/>
+                                        <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}"/>
+                                        <Setter Property="BorderThickness" Value="0,0,0,1"/>
+                                    </Style>
+                                </DataGrid.ColumnHeaderStyle>
+                                <!-- RowStyle eklenmezse WPF default olarak beyaz zeminli satırlar çiziyor; dark tema için transparent + zebra trigger tanımladık. -->
+                                <DataGrid.RowStyle>
+                                    <Style TargetType="DataGridRow">
+                                        <Setter Property="Background" Value="Transparent"/>
+                                        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+                                        <Style.Triggers>
+                                            <Trigger Property="AlternationIndex" Value="1">
+                                                <Setter Property="Background" Value="{DynamicResource BackgroundDarkBrush}"/>
+                                            </Trigger>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter Property="Background" Value="{DynamicResource BackgroundLightBrush}"/>
+                                            </Trigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </DataGrid.RowStyle>
+                                <DataGrid.CellStyle>
+                                    <Style TargetType="DataGridCell">
+                                        <Setter Property="Padding" Value="6,3"/>
+                                        <Setter Property="BorderThickness" Value="0"/>
+                                        <Setter Property="Background" Value="Transparent"/>
+                                        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+                                        <Setter Property="Template">
+                                            <Setter.Value>
+                                                <ControlTemplate TargetType="DataGridCell">
+                                                    <Border Padding="{TemplateBinding Padding}" Background="{TemplateBinding Background}">
+                                                        <ContentPresenter VerticalAlignment="Center"/>
+                                                    </Border>
+                                                </ControlTemplate>
+                                            </Setter.Value>
+                                        </Setter>
+                                    </Style>
+                                </DataGrid.CellStyle>
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="Endpoint" Binding="{Binding EndpointOrTag}" Width="*">
+                                        <DataGridTextColumn.ElementStyle>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Foreground" Value="{DynamicResource AccentBlueBrush}"/>
+                                                <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+                                            </Style>
+                                        </DataGridTextColumn.ElementStyle>
+                                    </DataGridTextColumn>
+                                    <!-- Her dosya için ayrı "Çağrı" ve "Hata" sütunu runtime'da BuildEndpointColumns() ile eklenir. -->
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </Grid>
+                    </Border>
+                </Grid>
+            </TabItem>
+        </TabControl>
+
+        <!-- Alt bilgi -->
+        <Border Grid.Row="2" Background="{DynamicResource BackgroundMediumBrush}"
+                BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0" Padding="10,0">
+            <TextBlock x:Name="TxtFooter" VerticalAlignment="Center"
+                       Foreground="{DynamicResource TextMutedBrush}" FontSize="10"
+                       Text="Hazır."/>
+        </Border>
+    </Grid>
+</Window>

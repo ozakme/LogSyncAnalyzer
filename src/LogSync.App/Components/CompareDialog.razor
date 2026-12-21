@@ -1,0 +1,86 @@
+@inherits StateComponent
+@using LogSync.Analysis.Compare
+
+<div class="modal-backdrop" @onclick="Close">
+    <div class="modal wide" @onclick:stopPropagation="true" role="dialog" aria-label="Karşılaştır">
+        <div class="modal-head">
+            <h2>Karşılaştırma</h2>
+            <button class="btn icon" @onclick="Close" aria-label="Kapat">✕</button>
+        </div>
+
+        @if (_left is null || _right is null)
+        {
+            <p class="muted">Karşılaştırmak için tablodan ya da detaydan iki kaydın ⇄ kutusunu işaretleyin.</p>
+        }
+        else
+        {
+            <div class="cmp-heads">
+                <div><b>Sol:</b> @Label(_left)</div>
+                <div><b>Sağ:</b> @Label(_right)</div>
+            </div>
+            @if (_result is null)
+            {
+                <p class="muted">Karşılaştırılıyor…</p>
+            }
+            else
+            {
+                <div class="cmp-summary">
+                    <span>@(_result.Mode == PayloadCompareMode.Structured ? $"Yapısal ({_result.LeftFormat} / {_result.RightFormat})" : "Satır bazlı")</span>
+                    @if (_result.AreEqual)
+                    {
+                        <span class="ok">Aynı</span>
+                    }
+                    else
+                    {
+                        <span class="chg">@_result.ChangedCount değişen</span>
+                        <span class="only-l">@_result.OnlyLeftCount yalnız solda</span>
+                        <span class="only-r">@_result.OnlyRightCount yalnız sağda</span>
+                    }
+                    @if (_result.Approximate)
+                    {
+                        <span class="warn" title="Fark çok büyük olduğu için yaklaşık sonuç">yaklaşık</span>
+                    }
+                    <label class="switch small"><input type="checkbox" @bind="_onlyDiff" /> <span>Sadece farklar</span></label>
+                </div>
+                <div class="cmp-table">
+                    <div class="cmp-row head"><div>@(_result.Mode == PayloadCompareMode.Structured ? "Alan" : "Satır")</div><div>Sol</div><div>Sağ</div></div>
+                    <Virtualize Items="Rows" ItemSize="28" Context="r">
+                        <div class="cmp-row @r.Status.ToString().ToLowerInvariant()">
+                            <div title="@r.Path">@r.Path</div>
+                            <div title="@r.Left">@r.Left</div>
+                            <div title="@r.Right">@r.Right</div>
+                        </div>
+                    </Virtualize>
+                </div>
+            }
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private LogEntry? _left, _right;
+    private PayloadCompareResult? _result;
+    private bool _onlyDiff = true;
+
+    private List<PayloadDiffRow> Rows =>
+        _result is null ? [] : _onlyDiff ? _result.Rows.Where(r => r.Status != PayloadDiffStatus.Equal).ToList() : _result.Rows.ToList();
+
+    protected override async Task OnInitializedAsync()
+    {
+        var ids = Ui.CompareSelection.ToArray();
+        if (ids.Length != 2) return;
+        var all = Session.Exchanges.SelectMany(e => new[] { e.Request, e.Response }).Where(e => e is not null && ids.Contains(e.Id)).ToList();
+        _left = all.FirstOrDefault(e => e!.Id == ids[0]);
+        _right = all.FirstOrDefault(e => e!.Id == ids[1]);
+        if (_left is null || _right is null) return;
+        var (l, r) = (_left, _right);
+        _result = await Task.Run(() => PayloadCompareEngine.Compare(Session.GetBody(l), Session.GetBody(r)));
+    }
+
+    private static string Label(LogEntry e) =>
+        $"{e.Direction} · {Display.Time(e.Timestamp)} · {e.Operation ?? e.Endpoint ?? e.Summary} · {e.SourceFileName}";
+
+    private Task Close() => OnClose.InvokeAsync();
+}

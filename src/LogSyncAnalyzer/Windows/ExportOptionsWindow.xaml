@@ -1,0 +1,179 @@
+<Window x:Class="LogSyncAnalyzer.Windows.ExportOptionsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Dışa Aktar — Seçenekler"
+        Height="510" Width="430"
+        WindowStartupLocation="CenterOwner"
+        ResizeMode="NoResize"
+        ShowInTaskbar="False"
+        Background="{DynamicResource BackgroundDarkBrush}"
+        Foreground="{DynamicResource TextPrimaryBrush}"
+        FontFamily="{DynamicResource UIFont}">
+
+    <Window.Resources>
+        <!-- Lokal RadioButton stili: tema genelinde tanımlı olmadığı için burada -->
+        <Style x:Key="ExportRadio" TargetType="RadioButton">
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+            <Setter Property="Background" Value="{DynamicResource BackgroundLightBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Margin" Value="0,3,0,3"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Border x:Name="outer" Width="16" Height="16"
+                                    Background="{TemplateBinding Background}"
+                                    BorderBrush="{TemplateBinding BorderBrush}"
+                                    BorderThickness="{TemplateBinding BorderThickness}"
+                                    CornerRadius="8" Margin="0,0,8,0">
+                                <Ellipse x:Name="dot" Width="8" Height="8"
+                                         Fill="{DynamicResource AccentBlueBrush}"
+                                         Visibility="Collapsed"/>
+                            </Border>
+                            <ContentPresenter VerticalAlignment="Center"/>
+                        </StackPanel>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="dot" Property="Visibility" Value="Visible"/>
+                                <Setter TargetName="outer" Property="BorderBrush" Value="{DynamicResource AccentBlueBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="outer" Property="BorderBrush" Value="{DynamicResource BorderLightBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.45"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="SectionHeader" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
+            <Setter Property="Margin" Value="0,0,0,6"/>
+        </Style>
+
+        <Style x:Key="SectionCard" TargetType="Border">
+            <Setter Property="Background" Value="{DynamicResource SurfaceBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="6"/>
+            <Setter Property="Padding" Value="12,10"/>
+            <Setter Property="Margin" Value="0,0,0,10"/>
+        </Style>
+    </Window.Resources>
+
+    <Grid Margin="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- Başlık -->
+        <StackPanel Grid.Row="0" Margin="0,0,0,10">
+            <TextBlock Text="📤 Log'ları Dışa Aktar"
+                       FontSize="16" FontWeight="SemiBold"
+                       Foreground="{DynamicResource TextPrimaryBrush}"/>
+            <TextBlock Text="Hangi satırları, hangi seviyede, hangi formatta dışa aktarmak istediğinizi seçin."
+                       FontSize="11" Foreground="{DynamicResource TextMutedBrush}"
+                       TextWrapping="Wrap" Margin="0,4,0,0"/>
+        </StackPanel>
+
+        <!-- İçerik -->
+        <StackPanel Grid.Row="1">
+
+            <!-- 1) Kapsam -->
+            <Border Style="{StaticResource SectionCard}">
+                <StackPanel>
+                    <TextBlock Text="1) SATIR KAPSAMI" Style="{StaticResource SectionHeader}"/>
+                    <RadioButton x:Name="RbScopeSelected" GroupName="Scope"
+                                 Style="{StaticResource ExportRadio}">
+                        <TextBlock>
+                            <Run Text="Sadece seçili satırlar"/>
+                            <Run x:Name="RunSelectedCount"
+                                 Foreground="{DynamicResource TextMutedBrush}"/>
+                        </TextBlock>
+                    </RadioButton>
+                    <RadioButton x:Name="RbScopeDisplayed" GroupName="Scope" IsChecked="True"
+                                 Style="{StaticResource ExportRadio}">
+                        <TextBlock>
+                            <Run Text="Ekranda görünen (filtreli) tüm satırlar"/>
+                            <Run x:Name="RunDisplayedCount"
+                                 Foreground="{DynamicResource TextMutedBrush}"/>
+                        </TextBlock>
+                    </RadioButton>
+                    <RadioButton x:Name="RbScopeAll" GroupName="Scope"
+                                 Style="{StaticResource ExportRadio}">
+                        <TextBlock>
+                            <Run Text="Tüm yüklenmiş satırlar (filtresiz)"/>
+                            <Run x:Name="RunAllCount"
+                                 Foreground="{DynamicResource TextMutedBrush}"/>
+                        </TextBlock>
+                    </RadioButton>
+                </StackPanel>
+            </Border>
+
+            <!-- 2) Seviye filtresi -->
+            <Border Style="{StaticResource SectionCard}">
+                <StackPanel>
+                    <TextBlock Text="2) SEVİYE FİLTRESİ" Style="{StaticResource SectionHeader}"/>
+                    <RadioButton x:Name="RbLevelAll" GroupName="Level" IsChecked="True"
+                                 Style="{StaticResource ExportRadio}"
+                                 Content="Tüm seviyeler (Debug/Info/Warning/Error/Fatal)"/>
+                    <RadioButton x:Name="RbLevelWarnErr" GroupName="Level"
+                                 Style="{StaticResource ExportRadio}"
+                                 Content="Uyarı + Hata (Warning / Error / Fatal)"/>
+                    <RadioButton x:Name="RbLevelErrOnly" GroupName="Level"
+                                 Style="{StaticResource ExportRadio}"
+                                 Content="Sadece hatalar (Error / Fatal)"/>
+                </StackPanel>
+            </Border>
+
+            <!-- 3) Format -->
+            <Border Style="{StaticResource SectionCard}">
+                <StackPanel>
+                    <TextBlock Text="3) FORMAT" Style="{StaticResource SectionHeader}"/>
+                    <StackPanel Orientation="Horizontal">
+                        <RadioButton x:Name="RbFmtTxt" GroupName="Format"
+                                     Style="{StaticResource ExportRadio}"
+                                     Margin="0,3,18,3" Content="📄 TXT"/>
+                        <RadioButton x:Name="RbFmtCsv" GroupName="Format"
+                                     Style="{StaticResource ExportRadio}"
+                                     Margin="0,3,18,3" Content="📊 CSV"/>
+                        <RadioButton x:Name="RbFmtXlsx" GroupName="Format" IsChecked="True"
+                                     Style="{StaticResource ExportRadio}"
+                                     Margin="0,3,0,3" Content="📈 XLSX"/>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+
+        <!-- Özet -->
+        <Border Grid.Row="2" Style="{StaticResource SectionCard}" Margin="0,0,0,12">
+            <StackPanel>
+                <TextBlock Text="ÖZET" Style="{StaticResource SectionHeader}"/>
+                <TextBlock x:Name="TxtSummary"
+                           Foreground="{DynamicResource TextPrimaryBrush}"
+                           FontSize="12" TextWrapping="Wrap"
+                           Text="—"/>
+            </StackPanel>
+        </Border>
+
+        <!-- Butonlar -->
+        <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right">
+            <Button Content="İptal" MinWidth="90" Padding="12,6" Margin="0,0,10,0"
+                    Style="{DynamicResource SecondaryButton}" Click="BtnCancel_Click"/>
+            <Button x:Name="BtnOk" Content="Dışa Aktar" MinWidth="110" Padding="12,6"
+                    Style="{DynamicResource PrimaryButton}" Click="BtnOk_Click"/>
+        </StackPanel>
+    </Grid>
+</Window>

@@ -1,0 +1,80 @@
+@using LogSync.Analysis.Formatting
+
+<div class="code-wrap" id="@Id">
+    @if (Loading)
+    {
+        <div class="code-loading">Yükleniyor…</div>
+    }
+    else if (string.IsNullOrEmpty(Text))
+    {
+        <div class="code-empty">@EmptyText</div>
+    }
+    else
+    {
+        <pre class="code">@RenderSegments()</pre>
+        @if (Truncated)
+        {
+            <div class="hint">Vurgulama ilk @Display.Count(HighlightLimit) karakterle sınırlı; kalan kısım düz metin.</div>
+        }
+    }
+</div>
+
+@code {
+    [Parameter] public string Id { get; set; } = "";
+    [Parameter] public string? Text { get; set; }
+    [Parameter] public IReadOnlyList<HighlightSpan> Spans { get; set; } = [];
+    [Parameter] public IReadOnlyList<string> Marks { get; set; } = [];
+    [Parameter] public bool Loading { get; set; }
+    [Parameter] public string EmptyText { get; set; } = "Gövde yok.";
+    [Parameter] public int HighlightLimit { get; set; } = 300_000;
+
+    private string? _builtFor;
+    private string _builtMarks = "";
+    private IReadOnlyList<CodeSegment> _segments = [];
+    private bool Truncated => Text is not null && Text.Length > HighlightLimit;
+
+    protected override void OnParametersSet()
+    {
+        var marksKey = string.Join("\u0001", Marks);
+        if (ReferenceEquals(_builtFor, Text) && marksKey == _builtMarks) return;
+        _builtFor = Text;
+        _builtMarks = marksKey;
+        if (string.IsNullOrEmpty(Text))
+        {
+            _segments = [];
+            return;
+        }
+        var head = Text.Length > HighlightLimit ? Text[..HighlightLimit] : Text;
+        var spans = Spans.Where(s => s.Start + s.Length <= head.Length).ToList();
+        _segments = CodeSegments.Build(head, spans, Marks);
+    }
+
+    private RenderFragment RenderSegments() => builder =>
+    {
+        var text = Text!;
+        var seq = 0;
+        foreach (var s in _segments)
+        {
+            var piece = text.Substring(s.Start, s.Length);
+            if (s.Marked)
+            {
+                builder.OpenElement(seq++, "mark");
+                if (s.Css is not null) builder.AddAttribute(seq++, "class", s.Css);
+                builder.AddContent(seq++, piece);
+                builder.CloseElement();
+            }
+            else if (s.Css is not null)
+            {
+                builder.OpenElement(seq++, "span");
+                builder.AddAttribute(seq++, "class", s.Css);
+                builder.AddContent(seq++, piece);
+                builder.CloseElement();
+            }
+            else
+            {
+                builder.AddContent(seq++, piece);
+            }
+        }
+        if (Truncated) builder.AddContent(seq++, text[HighlightLimit..]);
+    };
+}

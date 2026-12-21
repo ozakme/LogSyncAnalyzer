@@ -1,0 +1,89 @@
+@inherits StateComponent
+@using LogSync.Analysis.Export
+@inject DesktopService Desktop
+
+<div class="modal-backdrop" @onclick="Close">
+    <div class="modal" @onclick:stopPropagation="true" role="dialog" aria-label="Dışa aktar">
+        <h2>Dışa aktar</h2>
+
+        <div class="field-label">Kapsam</div>
+        <label class="radio"><input type="radio" name="scope" checked="@(_scope == 0)" @onchange="() => _scope = 0" /> Gösterilen kayıtlar, request/response aynı satırda (@Display.Count(ShownCount))</label>
+        <label class="radio"><input type="radio" name="scope" checked="@(_scope == 1)" disabled="@(Ui.Selected is null)" @onchange="() => _scope = 1" /> @(Ui.PartnerShown ? "Sadece açık çift" : "Sadece seçili kayıt")</label>
+        <label class="radio"><input type="radio" name="scope" checked="@(_scope == 2)" @onchange="() => _scope = 2" /> Tüm işlemler (@Display.Count(Session.Exchanges.Count))</label>
+
+        <div class="field-label">Biçim</div>
+        <div class="pills">
+            <button class="pill @(_format == ExportFormat.Xlsx ? "on" : "")" @onclick="() => _format = ExportFormat.Xlsx">Excel (.xlsx)</button>
+            <button class="pill @(_format == ExportFormat.Csv ? "on" : "")" @onclick="() => _format = ExportFormat.Csv">CSV</button>
+            <button class="pill @(_format == ExportFormat.Json ? "on" : "")" @onclick="() => _format = ExportFormat.Json">JSON</button>
+        </div>
+
+        <label class="switch"><input type="checkbox" @bind="_bodies" /> <span>Mesaj gövdelerini dahil et</span></label>
+        @if (_format == ExportFormat.Xlsx && _bodies && Count > 50_000)
+        {
+            <p class="warn small">Çok sayıda satırda gövdeli Excel çıktısı yüksek bellek kullanır; CSV önerilir.</p>
+        }
+
+        <div class="modal-actions">
+            <button class="btn ghost" @onclick="Close" disabled="@_busy">Vazgeç</button>
+            <button class="btn primary" @onclick="RunAsync" disabled="@(_busy || Count == 0)">@(_busy ? "Aktarılıyor…" : "Kaydet…")</button>
+        </div>
+    </div>
+</div>
+
+@code {
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private int _scope;
+    private ExportFormat _format = ExportFormat.Xlsx;
+    private bool _bodies = true;
+    private bool _busy;
+
+    private int Count => _scope switch { 0 => ShownCount, 1 => Ui.Selected is null ? 0 : 1, _ => Session.Exchanges.Count };
+
+    private int ShownCount => Ui.Result.CompletePairs + Ui.Result.Rows.Count(r => !r.Exchange.IsComplete);
+
+    private IReadOnlyList<LogExchange> Items() => _scope switch
+    {
+        0 => Ui.Result.Rows.Select(r => r.Exchange).DistinctBy(x => x.Primary.Id).ToList(),
+        1 => Ui.Selected is { } s ? [Ui.PartnerShown ? s.Exchange : Display.Single(s.Entry)] : [],
+        _ => Session.Exchanges,
+    };
+
+    private async Task RunAsync()
+    {
+        var (ext, filter) = _format switch
+        {
+            ExportFormat.Csv => ("csv", "CSV (*.csv)|*.csv"),
+            ExportFormat.Json => ("json", "JSON (*.json)|*.json"),
+            _ => ("xlsx", "Excel (*.xlsx)|*.xlsx"),
+        };
+        var path = await Desktop.PickSavePathAsync($"logsync_{DateTime.Now:yyyyMMdd_HHmmss}.{ext}", filter);
+        if (path is null) return;
+
+        _busy = true;
+        try
+        {
+            var items = Items();
+            var format = _format;
+            var options = new ExportOptions { IncludeBodies = _bodies };
+            var repo = Session.RepositoryOrNull;
+            var result = await Task.Run(() => LogExporter.ExportToFile(format, items, repo, path, options, CancellationToken.None));
+            var note = result.TruncatedCells > 0 ? $", {result.TruncatedCells} hücre kırpıldı" : "";
+            Ui.ShowToast($"{Display.Count(result.Rows)} satır aktarıldı{note}.");
+            await Desktop.ShowInExplorerAsync(path);
+            await Close();
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error("Dışa aktarma hatası", ex);
+            Ui.ShowToast("Dışa aktarılamadı: " + ex.Message);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private Task Close() => OnClose.InvokeAsync();
+}

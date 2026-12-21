@@ -2,32 +2,33 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text.Json;
+using LogSyncAnalyzer.Core.Enums;
 
 namespace LogSyncAnalyzer.Core.Utilities
 {
     public class AppSettings
     {
-        public string Theme { get; set; } = "Dark";
-        public string DetailPanelPosition { get; set; } = "Right";
-        public string SyntaxHighlightMode { get; set; } = "Auto";
-        public string ActiveProfile { get; set; } = "Varsayilan";
+        public string Theme { get; set; } = SettingKeys.Theme.Dark;
+        public string DetailPanelPosition { get; set; } = SettingKeys.Position.Right;
+        public string SyntaxHighlightMode { get; set; } = SettingKeys.Syntax.Auto;
+        public string ActiveProfile { get; set; } = SettingKeys.Profile.Default;
     }
 
     public class LayoutProfile
     {
-        public string Name { get; set; } = "Varsayilan";
-        public string DetailPanelPosition { get; set; } = "Right";
-        public string SyntaxHighlightMode { get; set; } = "Auto";
-        public string Theme { get; set; } = "Dark";
+        public string Name { get; set; } = SettingKeys.Profile.Default;
+        public string DetailPanelPosition { get; set; } = SettingKeys.Position.Right;
+        public string SyntaxHighlightMode { get; set; } = SettingKeys.Syntax.Auto;
+        public string Theme { get; set; } = SettingKeys.Theme.Dark;
     }
 
     public class ProfileStore
     {
         public List<LayoutProfile> Profiles { get; set; } = new()
         {
-            new LayoutProfile { Name = "Varsayilan", DetailPanelPosition = "Right", SyntaxHighlightMode = "Auto", Theme = "Dark" },
-            new LayoutProfile { Name = "Analiz Modu", DetailPanelPosition = "Bottom", SyntaxHighlightMode = "XML", Theme = "Dark" },
-            new LayoutProfile { Name = "Aydinlik", DetailPanelPosition = "Right", SyntaxHighlightMode = "Auto", Theme = "Light" }
+            new LayoutProfile { Name = SettingKeys.Profile.Default, DetailPanelPosition = SettingKeys.Position.Right,  SyntaxHighlightMode = SettingKeys.Syntax.Auto, Theme = SettingKeys.Theme.Dark  },
+            new LayoutProfile { Name = SettingKeys.Profile.Analyze, DetailPanelPosition = SettingKeys.Position.Bottom, SyntaxHighlightMode = SettingKeys.Syntax.Xml,  Theme = SettingKeys.Theme.Dark  },
+            new LayoutProfile { Name = SettingKeys.Profile.Light,   DetailPanelPosition = SettingKeys.Position.Right,  SyntaxHighlightMode = SettingKeys.Syntax.Auto, Theme = SettingKeys.Theme.Light }
         };
     }
 

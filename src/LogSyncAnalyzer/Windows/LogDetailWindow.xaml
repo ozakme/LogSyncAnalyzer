@@ -1,0 +1,79 @@
+<Window x:Class="LogSyncAnalyzer.Windows.LogDetailWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Log Detay"
+        Height="500" Width="700"
+        MinHeight="300" MinWidth="400"
+        WindowStartupLocation="CenterScreen"
+        Background="{DynamicResource BackgroundDarkBrush}"
+        Foreground="{DynamicResource TextPrimaryBrush}"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True"
+        TextOptions.TextFormattingMode="Display"
+        TextOptions.TextRenderingMode="ClearType">
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <!-- Başlık Bilgisi -->
+        <Border Grid.Row="0" Background="{DynamicResource BackgroundMediumBrush}"
+                BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1" Padding="12,8">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Column="0" Orientation="Vertical">
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                        <TextBlock x:Name="TxtTimestamp" FontSize="11" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,12,0"/>
+                        <TextBlock x:Name="TxtLevel" FontSize="11" FontWeight="Bold" Margin="0,0,12,0"/>
+                        <TextBlock x:Name="TxtSource" FontSize="10"
+                                   Foreground="{DynamicResource TextMutedBrush}"/>
+                    </StackPanel>
+                    <TextBlock x:Name="TxtEndpoint" FontSize="10" FontFamily="Cascadia Code, Consolas"
+                               Foreground="{DynamicResource AccentBlueBrush}" TextTrimming="CharacterEllipsis"/>
+                </StackPanel>
+
+                <Button Grid.Column="1" Content="📋 Kopyala" Click="BtnCopy_Click"
+                        Padding="10,4" FontSize="10" Cursor="Hand" VerticalAlignment="Center"
+                        Background="{DynamicResource SurfaceBrush}"
+                        Foreground="{DynamicResource TextPrimaryBrush}"
+                        BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1">
+                    <Button.Template>
+                        <ControlTemplate TargetType="Button">
+                            <Border Background="{TemplateBinding Background}"
+                                    BorderBrush="{TemplateBinding BorderBrush}"
+                                    BorderThickness="{TemplateBinding BorderThickness}"
+                                    CornerRadius="4" Padding="{TemplateBinding Padding}">
+                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Border>
+                        </ControlTemplate>
+                    </Button.Template>
+                </Button>
+            </Grid>
+        </Border>
+
+        <!-- Arama Kutusu -->
+        <Border Grid.Row="1" Background="{DynamicResource BackgroundMediumBrush}"
+                BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1" Padding="12,6">
+            <StackPanel Orientation="Horizontal">
+                <TextBlock Text="Ara:" Foreground="{DynamicResource TextSecondaryBrush}"
+                           FontSize="10" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                <TextBox x:Name="TxtSearch" Width="200" FontSize="10" Padding="4,2"
+                         TextChanged="TxtSearch_TextChanged"
+                         ToolTip="Detay metninde ara ve vurgula"/>
+            </StackPanel>
+        </Border>
+
+        <!-- Syntax Highlighted İçerik -->
+        <RichTextBox Grid.Row="2" x:Name="DetailRichTextBox" IsReadOnly="True"
+                     Background="Transparent" BorderThickness="0" Padding="8"
+                     VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"/>
+    </Grid>
+</Window>

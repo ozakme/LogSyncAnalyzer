@@ -2,6 +2,9 @@
 bin/
 obj/
 
+# WPF/VS geçici (wpftmp) csproj dosyaları
+*_wpftmp.csproj
+
 # Test data and output logs
 test_data/
 tests/*/bin/
@@ -12,6 +15,14 @@ tests/*/TestResults/
 *.out
 build_log*.txt
 
+# Gerçek log örnekleri (kişisel veri içerebilir) — sadece lokalde kalır.
+# tests/ kökündeki dosyalar yok sayılır; alt klasörler (test projeleri) izlenir.
+/tests/*
+!/tests/*/
+
+# Publish çıktıları (exe/zip)
+publish/
+
 # IDE
 .vs/
 *.user
@@ -19,3 +30,7 @@ build_log*.txt
 
 # Other
 .DS_Store
+
+# Yerel araç çıktıları
+.ai/
+.claude/

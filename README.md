@@ -1,18 +1,63 @@
-# LogSyncAnalyzer (v4)
+# LogSyncAnalyzer (v5)
 
-**LogSyncAnalyzer**, çeşitli sistem ve uygulama günlük dosyalarını (log) analiz etmek, senkronize etmek ve incelemek amacıyla geliştirilmiş güçlü bir masaüstü uygulamasıdır. 
+Servis, veritabanı, mobil ve sunucu loglarını tek ekranda açıp **bir request'in response'unu (ya da tersini) tek tuşla bulan**, TCKN/GSM/GUID gibi kimliklerle arayan Windows masaüstü uygulaması.
 
-Windows Presentation Foundation (WPF) tabanlı modern ve şık bir arayüze (koyu/açık tema desteği) sahiptir ve performans odaklı okuma mekanizmalarıyla büyük log dosyalarını hızla işleyebilir.
+## Neler değişti (v4 → v5)
+- **Request/response eşleştirme motoru.** v4'te eşleştirme yoktu ve kimlik çoğu zaman çiftin yalnız bir tarafında olduğundan arama diğer tarafı kaçırıyordu. v5 şu sırayla eşler:
+  1. Aynı kayıt: DB export'taki REQUEST/RESPONSE, PL_IN/PL_OUT, GIDEN/GELEN_MESAJ sütunları.
+  2. MessageId ↔ RelatesTo.
+  3. Aynı thread ve uyumlu operasyon adı (svclog; ActivityID her zaman sıfır olduğu için).
+  4. Aynı URL ile sıra.
+  5. Ardışık blok.
+- **Düz liste, istenince eşleşme.** Her request ve response ayrı satırdadır; eşleştirme arka planda durur. Kayıt seçiliyken **Response'u bul / Request'i bul** karşı kayda gider ve ikisini yan yana açar. Kesin eş yoksa ya da eş yanlışsa olası kayıtlar gerekçesiyle listelenir; seçiminiz dosyalar temizlenene ya da uygulama kapanana kadar geçerlidir.
+- **Eşini de getiren arama.** Aranan değer yalnız bir taraftaysa karşı kayıt da "eşi" etiketiyle gelir. Anahtar kelimeler VEYA ile bağlanır; hariç tutma her iki tarafa bakar.
+- **Kimlik çıkarımında 10.000 karakter sınırı yok.** Gövdeler diskte geçici bir SQLite deposunda tutulur ve FTS5 trigram indeksiyle aranır; Türkçe I/ı/İ/i eşit sayılır.
+- **Bilinmeyen zaman damgası "şimdi" sayılmaz.** Bu kayıtlar işaretlenir ve zaman filtresinde elenmez.
+- **Yeni arayüz.** WPF + Blazor Hybrid. İçinde zaman akışı ve dosya bazlı yan yana görünüm, request/response detay paneli, ilişkilileri bul, karşılaştırma ve Excel/CSV/JSON dışa aktarma bulunur.
 
-## Özet Özellikler
-* **Çoklu Log Formatı Desteği:** `JSON`, `Logcat`, `WebLogic (.out)`, `WCF (.svclog)`, `XML` ve standart düz metin loglarını otomatik tanıma ve satır satır çözümleme.
-* **Akıllı Korelasyon Motoru (Correlation Engine):** Farklı dosyalardaki logları zaman damgalarına göre eşleştirerek olayların senaryosunu kolayca takip etmenizi sağlar.
-* **Görsel Bölünmüş Ekran (Split View):** Aynı anda 4 farklı log dosyasını yan yana açıp inceleme olanağı sunar.
-* **Detaylı Arama ve Filtreleme:** HTTP durum kodları, Session ID, Transaction ID gibi kavramları otomatik çıkarır; anlık arama desteği ile binlerce satır arasında kaybolmanızı önler.
-* **Modern Kullanıcı Deneyimi:** Sürükle-bırak desteği, sekme tabanlı arayüz yapısı ve özelleştirilebilir log satırı görünümleri içerir.
+| Veri | Eşleşen / request |
+|---|---|
+| moim-MessageLog.svclog | 152 / 155 |
+| WSC_WS_CAGRI_LOG (DB XML) | 400 / 409 |
+| E2E_SALE_LOG, WS_LOG_E2ESALE | 9/9, 10/10 |
+| iOS ApiTest / OkHttp | 46/46, 59/62 |
 
-## Hemen Çalıştırın!
-Derleme (build) işlemiyle uğraşmak istemiyorsanız:
-1. Sağ taraftaki **Releases** bölümüne gidin.
-2. En son sürüm olan **v4** `.zip` dosyasını indirin.
-3. Arşivi klasöre çıkartın ve **`LogSyncAnalyzer.exe`** dosyasına çift tıklayarak hemen kullanmaya başlayın.
+## Güvenlik
+- Uygulama port açmaz ve ağa bağlanmaz. Arayüz WebView2 içinde süreç içi sanal bir adresten (`https://0.0.0.1/`) sunulur.
+- Uygulama dışına gezinme ve yeni pencere açma engellenir. CSP yalnızca uygulamanın kendi betiklerine izin verir. Release derlemesinde geliştirici araçları ve sağ tık menüsü kapalıdır.
+- Yayın klasör tabanlıdır. Sıkıştırılmış tek dosya (self-extract) paketler EDR yazılımlarında şüpheli göründüğü için kullanılmaz. Exe'nin kurum sertifikasıyla imzalanması önerilir.
+- Uygulama günlüğü (`%LOCALAPPDATA%\LogSync\logs`) mesaj gövdesi içermez. Geçici depo (`%LOCALAPPDATA%\LogSync\sessions`) kapanışta silinir; 24 saatten eski artıklar açılışta temizlenir.
+- Gerçek log örnekleri `tests/` kökünde yalnız lokalde durur ve `.gitignore` ile dışlanır. Testlerdeki örnek veriler sentetiktir.
+
+## Yapı
+```
+src/LogSync.Core       Modeller ve sözleşmeler (LogEntry, LogExchange, ILogParser, ILogRepository)
+src/LogSync.Parsing    Akış tabanlı parser'lar, kodlama tespiti, FileLoader
+src/LogSync.Analysis   Eşleştirme, arama, karşılaştırma, biçimlendirme, dışa aktarma
+src/LogSync.Storage    SQLite + FTS5 gövde deposu
+src/LogSync.App        WPF + Blazor Hybrid arayüz (LogSyncAnalyzer.exe)
+src/LogSyncAnalyzer    v4 (yalnız referans)
+tests/*                Katman testleri + gerçek örneklerle entegrasyon testleri
+docs/v5-*.md           Sözleşme ve katman notları
+```
+
+## Çalıştırma
+Gerekenler: .NET 10 SDK ve WebView2 Runtime (Windows 10/11'de hazır gelir).
+
+```powershell
+dotnet test LogSyncAnalyzer.sln
+```
+
+```powershell
+dotnet run --project src/LogSync.App
+```
+
+Dosyalar sürükle-bırak, **Dosya aç** ya da komut satırı (`LogSyncAnalyzer.exe a.svclog b.xml`) ile yüklenebilir.
+
+Kısayollar: Ctrl+O aç · Ctrl+F ara · Ctrl+E dışa aktar · Ctrl+L filtreleri temizle · ↑/↓ satır gez · F8/Shift+F8 sonraki/önceki hata · Esc seçimi kaldır.
+
+## Yayın
+```powershell
+./build/publish.ps1
+```
+Testleri çalıştırır; `publish/v5/<rid>/` altında self-contained, sıkıştırmasız klasör ve zip üretir.
