@@ -1,0 +1,23 @@
+@using System.Globalization
+
+@if (Values.Count > 0)
+{
+    var max = Math.Max(1, Values.Max());
+    <svg class="ins-spark" viewBox="0 0 @Values.Count 20" preserveAspectRatio="none" role="img" aria-label="@Label">
+        <title>@Label</title>
+        @for (var i = 0; i < Values.Count; i++)
+        {
+            if (Values[i] == 0) continue;
+            var h = Math.Max(3, Values[i] / (double)max * 20);
+            <rect x="@F(i + .1)" y="@F(20 - h)" width=".8" height="@F(h)" />
+        }
+    </svg>
+}
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<int> Values { get; set; } = [];
+    [Parameter] public string Label { get; set; } = "Zaman dağılımı";
+
+    // tr-TR ondalık virgülü SVG'yi bozar.
+    private static string F(double v) => v.ToString("0.##", CultureInfo.InvariantCulture);
+}

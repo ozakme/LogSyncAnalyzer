@@ -22,6 +22,9 @@
     <ProjectReference Include="..\LogSync.Parsing\LogSync.Parsing.csproj" />
     <ProjectReference Include="..\LogSync.Analysis\LogSync.Analysis.csproj" />
     <ProjectReference Include="..\LogSync.Storage\LogSync.Storage.csproj" />
+    <!-- İsteğe bağlı modlar: yalnız mod açılınca belleğe yüklenir. -->
+    <ProjectReference Include="..\LogSync.Database\LogSync.Database.csproj" />
+    <ProjectReference Include="..\LogSync.Ai\LogSync.Ai.csproj" />
   </ItemGroup>
 
   <ItemGroup>

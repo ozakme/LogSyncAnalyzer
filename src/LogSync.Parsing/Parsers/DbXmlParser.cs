@@ -13,42 +13,6 @@ namespace LogSync.Parsing.Parsers;
 /// </summary>
 public sealed class DbXmlParser : LogParserBase
 {
-    private static readonly string[] RequestColumns =
-        ["REQUEST", "REQUEST_XML", "REQUEST_BODY", "REQUEST_MESSAGE", "REQUEST_DATA", "REQ_XML", "REQ_BODY",
-         "PL_IN", "GIDEN_MESAJ", "INPUT", "INPUT_XML", "IN_MESSAGE", "PAYLOAD_IN"];
-
-    private static readonly string[] ResponseColumns =
-        ["RESPONSE", "RESPONSE_XML", "RESPONSE_BODY", "RESPONSE_MESSAGE", "RESPONSE_DATA", "RESP_XML", "RESP_BODY",
-         "PL_OUT", "GELEN_MESAJ", "OUTPUT", "OUTPUT_XML", "OUT_MESSAGE", "PAYLOAD_OUT"];
-
-    private static readonly string[] StartColumns =
-        ["START_DATE", "STARTDATE", "START_TIME", "CDATE", "TTARIH", "DATE_TIME", "DATETIME", "REQUEST_TIME",
-         "REQUEST_DATE", "LOG_DATE", "LOG_TIME", "CREATE_DATE", "CREATED_DATE", "TARIH", "TIMESTAMP", "EVENT_TIME"];
-
-    private static readonly string[] EndColumns =
-        ["END_DATE", "ENDDATE", "END_TIME", "UDATE", "RESPONSE_TIME", "RESPONSE_DATE", "FINISH_DATE", "UPDATE_DATE"];
-
-    private static readonly string[] DurationColumns =
-        ["GECEN_SURE_MS", "ET_MS", "DURATION_MS", "ELAPSED_MS", "RESPONSE_TIME_MS", "SURE_MS", "DURATION"];
-
-    private static readonly string[] EndpointColumns =
-        ["REQUEST_URI", "ENDPOINT_URL", "ENDPOINT", "URL", "URI", "TARGET_URL", "SERVICE_URL", "GELEN_MESAJ2"];
-
-    private static readonly string[] ServiceColumns = ["SRVC_NAME", "SERVICE_NAME", "SERVIS_ADI"];
-
-    private static readonly string[] OperationColumns =
-        ["OPER_NAME", "OPERATION", "OPERATION_NAME", "ISLEM_ADI", "METHOD_NAME", "STEP_NAME"];
-
-    private static readonly string[] MethodColumns = ["REQUEST_METHOD", "HTTP_METHOD", "METHOD"];
-
-    private static readonly string[] StatusColumns =
-        ["RETURN_CODE", "STATUS_CODE", "HTTP_STATUS", "RESULT_CODE", "ERR_CODE", "ERROR_CODE", "SRVC_CODE", "STATUS"];
-
-    private static readonly string[] ErrorColumns =
-        ["HATA_ACIKLAMA", "ERR_MSG", "ERROR_MESSAGE", "ERROR_DESC", "ERROR", "FAULT_STRING", "EXCEPTION"];
-
-    private static readonly string[] IdColumns = ["ID", "LOG_ID", "RECORD_ID"];
-
     public override string Name => "DbXml";
     public override string Format => "dbxml";
 
@@ -79,7 +43,7 @@ public sealed class DbXmlParser : LogParserBase
             if (row is null) break;
             rowIndex++;
             progress.Update();
-            foreach (var entry in BuildEntries(row, rowIndex, fileName, context, diagnostics))
+            foreach (var entry in DbRowMapper.Map(row, rowIndex, fileName, context.SourcePath, Format, diagnostics))
                 yield return entry with { Sequence = sequence++ };
         }
         progress.Complete();
@@ -138,21 +102,65 @@ public sealed class DbXmlParser : LogParserBase
             return null;
         }
     }
+}
 
-    private IEnumerable<LogEntry> BuildEntries(List<KeyValuePair<string, string>> columns, int rowIndex, string fileName,
-        ParseContext context, ParseDiagnostics diagnostics)
+/// <summary>
+/// Veritabanı satırı → request/response kayıtları. Hem XML export'u hem doğrudan sorgu kullanır;
+/// sütunların anlamı aşağıdaki bilinen adlardan bulunur (listede önce gelen kazanır).
+/// </summary>
+public static class DbRowMapper
+{
+    public static readonly IReadOnlyList<string> RequestColumns =
+        ["REQUEST", "REQUEST_XML", "REQUEST_BODY", "REQUEST_MESSAGE", "REQUEST_DATA", "REQ_XML", "REQ_BODY",
+         "PL_IN", "GIDEN_MESAJ", "INPUT", "INPUT_XML", "IN_MESSAGE", "PAYLOAD_IN"];
+
+    public static readonly IReadOnlyList<string> ResponseColumns =
+        ["RESPONSE", "RESPONSE_XML", "RESPONSE_BODY", "RESPONSE_MESSAGE", "RESPONSE_DATA", "RESP_XML", "RESP_BODY",
+         "PL_OUT", "GELEN_MESAJ", "OUTPUT", "OUTPUT_XML", "OUT_MESSAGE", "PAYLOAD_OUT"];
+
+    public static readonly IReadOnlyList<string> StartColumns =
+        ["START_DATE", "STARTDATE", "START_TIME", "CDATE", "TTARIH", "DATE_TIME", "DATETIME", "REQUEST_TIME",
+         "REQUEST_DATE", "LOG_DATE", "LOG_TIME", "CREATE_DATE", "CREATED_DATE", "TARIH", "TIMESTAMP", "EVENT_TIME"];
+
+    public static readonly IReadOnlyList<string> EndColumns =
+        ["END_DATE", "ENDDATE", "END_TIME", "UDATE", "RESPONSE_TIME", "RESPONSE_DATE", "FINISH_DATE", "UPDATE_DATE"];
+
+    public static readonly IReadOnlyList<string> DurationColumns =
+        ["GECEN_SURE_MS", "ET_MS", "DURATION_MS", "ELAPSED_MS", "RESPONSE_TIME_MS", "SURE_MS", "DURATION"];
+
+    public static readonly IReadOnlyList<string> EndpointColumns =
+        ["REQUEST_URI", "ENDPOINT_URL", "ENDPOINT", "URL", "URI", "TARGET_URL", "SERVICE_URL", "GELEN_MESAJ2"];
+
+    public static readonly IReadOnlyList<string> ServiceColumns = ["SRVC_NAME", "SERVICE_NAME", "SERVIS_ADI"];
+
+    public static readonly IReadOnlyList<string> OperationColumns =
+        ["OPER_NAME", "OPERATION", "OPERATION_NAME", "ISLEM_ADI", "METHOD_NAME", "STEP_NAME"];
+
+    public static readonly IReadOnlyList<string> MethodColumns = ["REQUEST_METHOD", "HTTP_METHOD", "METHOD"];
+
+    public static readonly IReadOnlyList<string> StatusColumns =
+        ["RETURN_CODE", "STATUS_CODE", "HTTP_STATUS", "RESULT_CODE", "ERR_CODE", "ERROR_CODE", "SRVC_CODE", "STATUS"];
+
+    public static readonly IReadOnlyList<string> ErrorColumns =
+        ["HATA_ACIKLAMA", "ERR_MSG", "ERROR_MESSAGE", "ERROR_DESC", "ERROR", "FAULT_STRING", "EXCEPTION"];
+
+    public static readonly IReadOnlyList<string> IdColumns = ["ID", "LOG_ID", "RECORD_ID"];
+
+    /// <param name="sourceName">RecordKey öneki; işlem adı bulunamazsa özet olarak da kullanılır.</param>
+    public static IEnumerable<LogEntry> Map(IReadOnlyList<KeyValuePair<string, string>> columns, int rowIndex, string sourceName,
+        string sourcePath, string format, ParseDiagnostics diagnostics)
     {
         var map = new Dictionary<string, string>(columns.Count, StringComparer.OrdinalIgnoreCase);
         foreach (var (k, v) in columns) map.TryAdd(k, v);
 
-        string? Find(string[] names)
+        string? Find(IReadOnlyList<string> names)
         {
             foreach (var n in names)
                 if (map.TryGetValue(n, out var v) && !string.IsNullOrWhiteSpace(v)) return v.Trim();
             return null;
         }
 
-        string? FindColumn(string[] names)
+        string? FindColumn(IReadOnlyList<string> names)
         {
             foreach (var n in names)
                 if (map.TryGetValue(n, out var v) && !string.IsNullOrWhiteSpace(v)) return n;
@@ -160,7 +168,7 @@ public sealed class DbXmlParser : LogParserBase
         }
 
         string rowId = RowId(columns, map) ?? rowIndex.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        string recordKey = $"{fileName}#{rowId}";
+        string recordKey = $"{sourceName}#{rowId}";
 
         string? reqCol = FindColumn(RequestColumns);
         string? respCol = FindColumn(ResponseColumns);
@@ -207,7 +215,7 @@ public sealed class DbXmlParser : LogParserBase
             ? $"{method} {UrlHelper.PathOf(endpoint)}"
             : service is not null && operationCol is not null
                 ? $"{service}.{operationCol}"
-                : operationCol ?? service ?? UrlHelper.PathOf(endpoint) ?? reqOp ?? respOp ?? Path.GetFileNameWithoutExtension(fileName);
+                : operationCol ?? service ?? UrlHelper.PathOf(endpoint) ?? reqOp ?? respOp ?? Path.GetFileNameWithoutExtension(sourceName);
         string durationText = durationMs is { } dm ? $" ({dm} ms)" : string.Empty;
 
         LogLevel responseLevel = DbStatusLevel(status, error);
@@ -246,11 +254,11 @@ public sealed class DbXmlParser : LogParserBase
             if (transactionId is { Length: >= 4 }) ids.Add(IdentifierKeys.TransactionId, transactionId);
             return new LogEntry
             {
-                SourcePath = context.SourcePath,
+                SourcePath = sourcePath,
                 Timestamp = ts,
                 Level = level,
                 Direction = direction,
-                Format = Format,
+                Format = format,
                 Summary = TextUtil.OneLine(summary),
                 Body = body,
                 BodyLength = body.Length,
@@ -268,7 +276,7 @@ public sealed class DbXmlParser : LogParserBase
         => header.Length == 0 ? payload : string.Concat(header, "\n\n", payload);
 
     /// <summary>Payload dışındaki dolu sütunlar "SÜTUN: değer" satırları olarak (değer en çok 300 karakter).</summary>
-    private static string HeaderBlock(List<KeyValuePair<string, string>> columns, string? reqCol, string? respCol)
+    private static string HeaderBlock(IReadOnlyList<KeyValuePair<string, string>> columns, string? reqCol, string? respCol)
     {
         var sb = new StringBuilder(512);
         foreach (var (name, value) in columns)
@@ -282,7 +290,7 @@ public sealed class DbXmlParser : LogParserBase
         return sb.ToString();
     }
 
-    private static string? RowId(List<KeyValuePair<string, string>> columns, Dictionary<string, string> map)
+    private static string? RowId(IReadOnlyList<KeyValuePair<string, string>> columns, Dictionary<string, string> map)
     {
         foreach (var n in IdColumns)
             if (map.TryGetValue(n, out var v) && !string.IsNullOrWhiteSpace(v)) return TextUtil.StripThousands(v.Trim());

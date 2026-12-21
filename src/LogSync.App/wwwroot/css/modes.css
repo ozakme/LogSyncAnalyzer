@@ -1,0 +1,7 @@
+/* Modlar penceresi ve mod pencerelerinin ortak parçaları */
+.mode { display: flex; gap: 10px; align-items: flex-start; padding: 9px 10px; border: 1px solid var(--border); border-radius: 8px; cursor: pointer; }
+.mode:hover { border-color: var(--border-strong); }
+.mode input { margin-top: 3px; }
+.mode small { color: var(--muted); }
+.tag { font-style: normal; font-size: 10.5px; padding: 1px 6px; border-radius: 8px; background: var(--surface-2); color: var(--ok); }
+.tag.net { color: var(--warn); }

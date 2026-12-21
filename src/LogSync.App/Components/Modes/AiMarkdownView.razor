@@ -1,0 +1,58 @@
+@using LogSync.Ai
+
+@* Model çıktısı yalnız metin düğümü olarak çizilir; HTML, bağlantı ve resim üretilmez. *@
+<div class="md">
+    @foreach (var b in _blocks)
+    {
+        switch (b.Kind)
+        {
+            case MdBlockKind.Heading: <div class="md-h md-h@(Math.Min(b.Level, 4))" role="heading" aria-level="@(b.Level + 2)">@Inlines(b.Inlines)</div> break;
+            case MdBlockKind.Bullet: <div class="md-li" style="margin-left:@(b.Level * 18)px"><span>•</span><div>@Inlines(b.Inlines)</div></div> break;
+            case MdBlockKind.Numbered: <div class="md-li" style="margin-left:@(b.Level * 18)px"><span>@(b.Marker).</span><div>@Inlines(b.Inlines)</div></div> break;
+            case MdBlockKind.Quote: <div class="md-q">@Inlines(b.Inlines)</div> break;
+            case MdBlockKind.Rule: <hr /> break;
+            case MdBlockKind.Code: <pre class="md-code">@b.Code</pre> break;
+            case MdBlockKind.TableRow:
+                <div class="md-tr">
+                    @foreach (var cell in b.Cells!)
+                    {
+                        <div>@Inlines(cell)</div>
+                    }
+                </div>
+                break;
+            default: <p>@Inlines(b.Inlines)</p> break;
+        }
+    }
+</div>
+
+@code {
+    [Parameter] public string Text { get; set; } = "";
+    /// <summary>Gönderilen kayıt sayısı; bunun dışındaki [K…] başvuruları tıklanamaz.</summary>
+    [Parameter] public int RecordCount { get; set; }
+    [Parameter] public EventCallback<int> OnRecord { get; set; }
+
+    private IReadOnlyList<MdBlock> _blocks = [];
+    private string? _parsed;
+
+    protected override void OnParametersSet()
+    {
+        if (_parsed == Text) return;
+        _parsed = Text;
+        _blocks = Markdown.Parse(Text);
+    }
+
+    private RenderFragment Inlines(IReadOnlyList<MdInline> parts) =>
+        @<text>@foreach (var p in parts)
+               {
+                   switch (p.Kind)
+                   {
+                       case MdInlineKind.Bold: <b>@p.Text</b> break;
+                       case MdInlineKind.Code: <code>@p.Text</code> break;
+                       case MdInlineKind.Record when p.Record <= RecordCount:
+                           <button class="md-ref" title="Kayda git" @onclick="() => OnRecord.InvokeAsync(p.Record)">@p.Text</button>
+                           break;
+                       case MdInlineKind.Record: <span class="muted">[@p.Text]</span> break;
+                       default: @p.Text break;
+                   }
+               }</text>;
+}

@@ -1,0 +1,34 @@
+/* Veritabanı penceresi */
+.modal.db { width: min(860px, 94vw); height: auto; max-height: 90vh; }
+.db-notice { margin: 0 0 4px; padding: 7px 10px; border-left: 3px solid var(--warn); border-radius: 4px; background: var(--bg-2); color: var(--text-2); }
+.db-scroll { flex: 1; min-height: 0; overflow-y: auto; }
+.db-body { min-width: 0; margin: 0; padding: 2px 4px 2px 2px; border: 0; display: flex; flex-direction: column; gap: 8px; }
+.db-body:disabled { opacity: .6; }
+.db-body p { margin: 2px 0; }
+.db-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 6px; }
+.db-grow { flex: 1; min-width: 180px; }
+.db-spacer { flex: 1; }
+.db-bottom { margin-top: auto; }
+.db-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; }
+.db-field { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.db-field > span { font-size: 11.5px; color: var(--text-2); }
+.db-inline { align-self: end; min-height: 30px; }
+.db-input {
+    height: 30px; min-width: 0; padding: 0 8px;
+    background: var(--bg-2); color: var(--text); font: inherit;
+    border: 1px solid var(--border); border-radius: 6px; outline: 0;
+    color-scheme: dark;
+}
+[data-theme="light"] .db-input { color-scheme: light; }
+.db-input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-weak); }
+select.db-input option { background: var(--surface); color: var(--text); }
+.db-sql { height: 170px; padding: 8px; resize: vertical; flex: none; font: 12px/1.55 "Cascadia Mono", Consolas, monospace; }
+.db-tables { flex: none; max-height: 170px; overflow-y: auto; border: 1px solid var(--border); border-radius: 6px; padding: 3px; }
+.db-tables button { display: block; width: 100%; padding: 4px 8px; text-align: left; background: none; border: 0; border-radius: 4px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.db-tables button:hover, .db-tables button:focus-visible { background: var(--accent-weak); outline: 0; }
+.db-tables button.on { background: var(--sel); }
+.db-tables p { padding: 4px 8px; }
+.db-mapping summary { cursor: pointer; padding: 4px 0; }
+.db-actions { align-items: center; }
+.db-message { flex: 1; min-width: 0; font-size: 12.5px; }
+@media (max-width: 640px) { .db-grid { grid-template-columns: minmax(0, 1fr); } }

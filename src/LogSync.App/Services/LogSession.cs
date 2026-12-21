@@ -24,6 +24,8 @@ public sealed class LoadedFile
     public string? Error { get; internal set; }
     public TimeSpan Elapsed { get; internal set; }
     public bool IsSelected { get; set; } = true;
+    /// <summary>Dosya dışı kaynak (ör. veritabanı sorgusu); dosyalarda null.</summary>
+    public IEntrySource? Source { get; init; }
 }
 
 /// <summary>
@@ -33,6 +35,7 @@ public sealed class LoadedFile
 public sealed class LogSession : IDisposable
 {
     private const int BatchSize = 5_000;
+    private const long MaxPendingChars = 32_000_000; // çok büyük gövdelerde bellek şişmesin
 
     private readonly SettingsService _settings;
     private readonly IPairingEngine _pairing = new PairingEngine();
@@ -116,6 +119,21 @@ public sealed class LogSession : IDisposable
         return skipped;
     }
 
+    /// <summary>Dosya dışı bir kaynağı (ör. veritabanı sorgusu) sıraya alır; aynı Id zaten varsa false.</summary>
+    public bool Enqueue(IEntrySource source)
+    {
+        var file = new LoadedFile { Path = source.Id, Source = source };
+        lock (_entriesGate)
+        {
+            if (_files.Any(f => string.Equals(f.Path, source.Id, StringComparison.OrdinalIgnoreCase))) return false;
+            _files.Add(file);
+        }
+        Changed?.Invoke();
+        var ct = _loadCts.Token;
+        _ = Task.Run(() => LoadAsync(file, ct));
+        return true;
+    }
+
     public void CancelLoading()
     {
         var old = _loadCts;
@@ -148,17 +166,22 @@ public sealed class LogSession : IDisposable
             {
                 var batch = new List<LogEntry>(BatchSize);
                 var bodies = new List<(long, string)>(BatchSize);
-                var source = FileSource.Open(file.Path);
-                file.Parser = source.ParserName;
-                file.Encoding = source.EncodingName;
+                var source = file.Source ?? FileSource.Open(file.Path);
+                file.Parser = source.Kind;
+                file.Encoding = (source as FileSource)?.EncodingName;
 
-                foreach (var entry in source.ReadEntries(progress, ct))
+                long pendingChars = 0;
+                foreach (var entry in source.Read(progress, ct))
                 {
                     var id = Interlocked.Increment(ref _nextId);
                     bodies.Add((id, entry.Body));
                     batch.Add(entry with { Id = id, Body = string.Empty, BodyLength = entry.Body.Length });
-                    if (batch.Count >= BatchSize)
+                    pendingChars += entry.Body.Length;
+                    if (batch.Count >= BatchSize || pendingChars >= MaxPendingChars)
+                    {
                         Flush(file, batch, bodies);
+                        pendingChars = 0;
+                    }
                 }
                 Flush(file, batch, bodies);
 
@@ -178,7 +201,9 @@ public sealed class LogSession : IDisposable
                 file.State = FileState.Failed;
                 file.Error = ex.Message;
                 RemoveEntriesOf(file.Path);
-                AppLog.Error($"Yükleme hatası: {file.Name}", ex);
+                // Sürücü hatası sorgu metni ya da veri taşıyabilir; dosya dışı kaynakta yalnız türü yazılır.
+                if (file.Source is null) AppLog.Error($"Yükleme hatası: {file.Name}", ex);
+                else AppLog.Error($"Kaynak okunamadı ({file.Source.Kind}): {ex.GetType().Name}");
             }
 
             file.Elapsed = sw.Elapsed;

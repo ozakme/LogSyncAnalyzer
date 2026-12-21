@@ -1,0 +1,629 @@
+@inherits StateComponent
+@using System.Globalization
+@using LogSync.Database
+
+<div class="modal-backdrop">
+    <div class="modal wide db" role="dialog" aria-modal="true" aria-label="Veritabanı">
+        <div class="modal-head">
+            <h2>Veritabanından log getir</h2>
+            <button class="btn ghost icon" title="Kapat" aria-label="Kapat" @onclick="Ui.ClosePanel">✕</button>
+        </div>
+        <p class="db-notice small">Uygulama yalnız SELECT gönderir ve işlemi geri alır. Asıl güvence, veritabanında <b>yalnız SELECT yetkisi olan bir kullanıcı</b> kullanmanızdır.</p>
+
+        <div class="db-scroll">
+        <fieldset class="db-body" disabled="@Busy">
+            @if (_edit is not null)
+            {
+                <DatabaseProfileForm Profile="_edit" Password="@_editPassword" PasswordChanged="p => _editPassword = p" />
+                <div class="db-row">
+                    <button class="btn" @onclick="TestAsync">Bağlantıyı dene</button>
+                    <span class="db-spacer"></span>
+                    <button class="btn ghost" @onclick="CancelEdit">Vazgeç</button>
+                    <button class="btn primary" @onclick="SaveProfile">Kaydet</button>
+                </div>
+            }
+            else
+            {
+                <div class="db-row">
+                    <select class="db-input db-grow" aria-label="Bağlantı" value="@(_profile?.Id ?? "")" @onchange="e => SelectProfile(e.Value?.ToString())">
+                        @if (_profile is null)
+                        {
+                            <option value="">@(Store.Settings.Profiles.Count == 0 ? "Kayıtlı bağlantı yok" : "Bağlantı seçin")</option>
+                        }
+                        @foreach (var p in Store.Settings.Profiles)
+                        {
+                            <option value="@p.Id">@p.Name · @DbDriver.NameOf(p.Provider) · @p.Host/@p.Database</option>
+                        }
+                    </select>
+                    @if (_profile is not null && AsksPassword(_profile))
+                    {
+                        <input class="db-input" type="password" autocomplete="off" aria-label="Şifre" placeholder="Şifre" @bind="_password" @bind:event="oninput" />
+                    }
+                    <button class="btn" @onclick="() => BeginEdit(new DbConnectionProfile())">Yeni</button>
+                    @if (_profile is { } current)
+                    {
+                        <button class="btn" @onclick="() => BeginEdit(current.Clone())">Düzenle</button>
+                        <button class="btn" @onclick="DeleteProfile" title="Bağlantıyı ve ona ait kayıtlı sorguları siler">@(_confirmDelete ? "Silinsin mi?" : "Sil")</button>
+                    }
+                    <button class="btn ghost" @onclick="ImportAsync" title="Sunucu, port ve kullanıcı adını alır; şifreleri almaz">DBeaver'dan al…</button>
+                </div>
+
+                @if (_profile is not null)
+                {
+                    <div class="db-row">
+                        <button class="pill @(IsTable ? "on" : "")" aria-pressed="@IsTable" @onclick="() => SetMode(DbQueryMode.Table)">Tablo</button>
+                        <button class="pill @(IsTable ? "" : "on")" aria-pressed="@(!IsTable)" @onclick="() => SetMode(DbQueryMode.Sql)">SQL</button>
+                        <span class="db-spacer"></span>
+                        @if (Queries.Count > 0)
+                        {
+                            <select class="db-input" aria-label="Kayıtlı sorgular" value="@_savedName" @onchange="e => LoadQuery(e.Value?.ToString())">
+                                <option value="">Kayıtlı sorgular…</option>
+                                @foreach (var q in Queries)
+                                {
+                                    <option value="@q.Name">@q.Name</option>
+                                }
+                            </select>
+                            @if (_savedName.Length > 0)
+                            {
+                                <button class="btn small ghost" @onclick="DeleteQuery">Sorguyu sil</button>
+                            }
+                        }
+                    </div>
+
+                    @if (IsTable)
+                    {
+                        <div class="db-row">
+                            <input class="db-input db-grow" aria-label="Tablo ara" placeholder="Tablo ara (ad ya da şema.ad)" spellcheck="false" @bind="_search" @bind:event="oninput" @onkeydown="SearchKeyAsync" />
+                            <button class="btn" @onclick="ListTablesAsync">Tabloları getir</button>
+                            @if (_query.Table.Length > 0 && _columns.Count == 0)
+                            {
+                                <button class="btn primary" @onclick="() => LoadColumnsAsync(_query.Schema, _query.Table)">@_query.Schema.@_query.Table sütunlarını getir</button>
+                            }
+                        </div>
+                        @if (_tables is not null)
+                        {
+                            <div class="db-tables" role="listbox" aria-label="Tablolar">
+                                @foreach (var t in _tables)
+                                {
+                                    <button role="option" aria-selected="@IsSelected(t)" class="@(IsSelected(t) ? "on" : "")" @onclick="() => LoadColumnsAsync(t.Schema, t.Name)">@t.FullName @(t.IsView ? "· görünüm" : "")</button>
+                                }
+                                @if (_tables.Count == 0)
+                                {
+                                    <p class="muted small">Görebildiğiniz bir tablo bulunamadı.</p>
+                                }
+                                else if (_tables.Count >= DbCatalog.MaxTables)
+                                {
+                                    <p class="muted small">İlk @DbCatalog.MaxTables tablo gösteriliyor; aramayla daraltın.</p>
+                                }
+                            </div>
+                        }
+                        @if (_query.Table.Length > 0)
+                        {
+                            <div class="field-label">@_query.Schema.@_query.Table</div>
+                            <div class="db-grid">
+                                <label class="db-field"><span>Zaman sütunu</span>
+                                    @ColumnSelect("Zaman sütunu", _query.TimeColumn, v => _query = _query with { TimeColumn = v }, c => c.IsDate || c.Kind == DbColumnKind.Number, "Seçilmedi")
+                                </label>
+                                <label class="db-field"><span>Zaman aralığı</span>
+                                    <select class="db-input" value="@RangeKey" @onchange="e => SetRange(e.Value?.ToString())">
+                                        @foreach (var (key, label, _) in Ranges)
+                                        {
+                                            <option value="@key">@label</option>
+                                        }
+                                        @if (RangeKey == "other")
+                                        {
+                                            <option value="other">Son @_query.Range.Minutes dakika</option>
+                                        }
+                                    </select>
+                                </label>
+                                @if (_query.Range.Kind == DbRangeKind.Custom)
+                                {
+                                    <label class="db-field"><span>Başlangıç</span><input class="db-input" type="datetime-local" value="@Local(_query.Range.From)" @onchange="e => _query = _query with { Range = _query.Range with { From = ParseLocal(e) } }" /></label>
+                                    <label class="db-field"><span>Bitiş</span><input class="db-input" type="datetime-local" value="@Local(_query.Range.To)" @onchange="e => _query = _query with { Range = _query.Range with { To = ParseLocal(e) } }" /></label>
+                                }
+                                <label class="db-field"><span>Kimlik sütunu@(_lookup is { } l ? $" ({l.Key})" : "")</span>
+                                    @ColumnSelect("Kimlik sütunu", _query.IdentifierColumn, v => _query = _query with { IdentifierColumn = v }, c => c.CanFilter, "Seçilmedi")
+                                </label>
+                                <label class="db-field"><span>Aranan değer</span><input class="db-input" spellcheck="false" autocomplete="off" placeholder="Boşsa tüm kayıtlar" value="@_query.IdentifierValue" @oninput="e => _query = _query with { IdentifierValue = e.Value?.ToString() }" /></label>
+                            </div>
+                            @if (_query.TimeColumn is not null && _columns.Any(c => c.Name == _query.TimeColumn && c.Kind == DbColumnKind.Number))
+                            {
+                                <p class="muted small">Sayısal zaman sütunu, 1970'ten beri geçen milisaniye olarak yorumlanır.</p>
+                            }
+                            @for (int n = 0; n < _query.Filters.Count; n++)
+                            {
+                                int i = n;
+                                var f = _query.Filters[i];
+                                <div class="db-row">
+                                    @ColumnSelect("Koşul sütunu", f.Column, v => SetFilter(i, f with { Column = v ?? "" }), c => c.CanFilter, "Sütun")
+                                    <select class="db-input" aria-label="Koşul" value="@f.Op.ToString()" @onchange="e => SetFilter(i, f with { Op = Enum.Parse<DbFilterOp>(e.Value!.ToString()!) })">
+                                        @foreach (var (op, label) in Operators)
+                                        {
+                                            <option value="@op">@label</option>
+                                        }
+                                    </select>
+                                    <input class="db-input db-grow" aria-label="Koşul değeri" spellcheck="false" value="@f.Value" @oninput="e => SetFilter(i, f with { Value = e.Value?.ToString() ?? string.Empty })" />
+                                    <button class="btn small ghost" aria-label="Koşulu kaldır" title="Koşulu kaldır" @onclick="() => SetFilter(i, null)">✕</button>
+                                </div>
+                            }
+                            <div><button class="link" @onclick="() => _query = _query with { Filters = [.. _query.Filters, new DbFilter(string.Empty, DbFilterOp.Equal, string.Empty)] }">+ Koşul ekle</button></div>
+                        }
+                    }
+                    else
+                    {
+                        <textarea class="db-input db-sql" aria-label="SQL sorgusu" spellcheck="false" placeholder="SELECT * FROM SEMA.WS_LOG WHERE LOG_DATE > …" value="@_query.Sql" @oninput="e => _query = _query with { Sql = e.Value?.ToString() ?? string.Empty }"></textarea>
+                        <p class="muted small">Tek bir SELECT ya da WITH … SELECT. Zaman aralığını sorguya kendiniz yazın.</p>
+                    }
+
+                    @if (!IsTable || _query.Table.Length > 0)
+                    {
+                        <details class="db-mapping">
+                            <summary>Sütun eşleme <span class="muted small">(istek, cevap ve durum bilinen adlardan otomatik bulunur)</span></summary>
+                            <div class="db-grid">
+                                @foreach (var (label, get, set) in MappingFields)
+                                {
+                                    <label class="db-field"><span>@label</span>
+                                        @if (IsTable)
+                                        {
+                                            @ColumnSelect(label, get(_query.Mapping), v => _query = _query with { Mapping = set(_query.Mapping, v) }, _ => true, get(_detected) is { } auto ? $"Otomatik: {auto}" : "Otomatik: bulunamadı")
+                                        }
+                                        else
+                                        {
+                                            <input class="db-input" spellcheck="false" placeholder="Otomatik" value="@get(_query.Mapping)" @onchange="e => _query = _query with { Mapping = set(_query.Mapping, Blank(e)) }" />
+                                        }
+                                    </label>
+                                }
+                            </div>
+                        </details>
+                        <div class="db-row">
+                            <label class="db-field"><span>En çok satır (üst sınır @DbQueryDefinition.MaxRowCap.ToString("N0", Tr))</span><input class="db-input" type="number" min="1" max="@DbQueryDefinition.MaxRowCap" step="1000" value="@_query.RowCap" @onchange="SetRowCap" /></label>
+                            <span class="db-spacer"></span>
+                            <label class="db-field"><span>@(IsTable ? "Sorguyu kaydet (aranan değer kaydedilmez)" : "Sorguyu kaydet (SQL metni aynen saklanır)")</span><input class="db-input" maxlength="80" placeholder="Sorgu adı" @bind="_queryName" @bind:event="oninput" /></label>
+                            <button class="btn db-bottom" disabled="@string.IsNullOrWhiteSpace(_queryName)" @onclick="SaveQuery">Kaydet</button>
+                        </div>
+                    }
+                }
+                else if (Store.Settings.Profiles.Count == 0)
+                {
+                    <p class="muted">"Yeni" ile bir bağlantı ekleyin ya da DBeaver'daki bağlantılarınızı alın. Siz bir düğmeye basmadan hiçbir yere bağlanılmaz.</p>
+                }
+            }
+        </fieldset>
+        </div>
+
+        <div class="modal-actions db-actions">
+            <span class="db-message @(_isError ? "err" : "muted")" role="status">@(_busy ?? _message)</span>
+            @if (Busy)
+            {
+                <button class="btn" @onclick="() => _cts?.Cancel()">İptal</button>
+            }
+            else if (_edit is null)
+            {
+                <button class="btn ghost" @onclick="Ui.ClosePanel">Vazgeç</button>
+                <button class="btn primary" disabled="@(!CanFetch)" @onclick="Fetch">Getir</button>
+            }
+        </div>
+    </div>
+</div>
+
+@code {
+    private static readonly CultureInfo Tr = CultureInfo.GetCultureInfo("tr-TR");
+
+    private static readonly (string Key, string Label, DbTimeRange Range)[] Ranges =
+    [
+        ("m15", "Son 15 dakika", new() { Minutes = 15 }),
+        ("m60", "Son 1 saat", new() { Minutes = 60 }),
+        ("m240", "Son 4 saat", new() { Minutes = 240 }),
+        ("m1440", "Son 24 saat", new() { Minutes = 1440 }),
+        ("m10080", "Son 7 gün", new() { Minutes = 10080 }),
+        ("today", "Bugün", new() { Kind = DbRangeKind.Today }),
+        ("yesterday", "Dün", new() { Kind = DbRangeKind.Yesterday }),
+        ("custom", "Tarih seç…", new() { Kind = DbRangeKind.Custom }),
+        ("all", "Tüm zamanlar", new() { Kind = DbRangeKind.All }),
+    ];
+
+    private static readonly (string Op, string Label)[] Operators =
+    [
+        (nameof(DbFilterOp.Equal), "eşittir"), (nameof(DbFilterOp.NotEqual), "eşit değil"), (nameof(DbFilterOp.Contains), "içerir"),
+        (nameof(DbFilterOp.StartsWith), "ile başlar"), (nameof(DbFilterOp.GreaterOrEqual), "≥"), (nameof(DbFilterOp.LessOrEqual), "≤"),
+    ];
+
+    private static readonly (string Label, Func<DbColumnMapping, string?> Get, Func<DbColumnMapping, string?, DbColumnMapping> Set)[] MappingFields =
+    [
+        ("Zaman", m => m.Time, (m, v) => m with { Time = v }),
+        ("İstek", m => m.Request, (m, v) => m with { Request = v }),
+        ("Cevap", m => m.Response, (m, v) => m with { Response = v }),
+        ("Durum kodu", m => m.Status, (m, v) => m with { Status = v }),
+        ("İşlem adı", m => m.Operation, (m, v) => m with { Operation = v }),
+        ("Adres (URL)", m => m.Endpoint, (m, v) => m with { Endpoint = v }),
+        ("Süre (ms)", m => m.Duration, (m, v) => m with { Duration = v }),
+        ("Hata açıklaması", m => m.Error, (m, v) => m with { Error = v }),
+        ("Kayıt no", m => m.Id, (m, v) => m with { Id = v }),
+    ];
+
+    // Modül türünde struct/enum alan eklemeyin: Router bileşen türlerini açılışta tarar, öyle bir alan DLL'i mod kapalıyken de yükler.
+    private DatabaseStore? _store;
+    private DbConnectionProfile? _profile;
+    private DbConnectionProfile? _edit;
+    private DbQueryDefinition _query = default!;
+    private DbColumnMapping _detected = default!;
+    private IReadOnlyList<DbTable>? _tables;
+    private IReadOnlyList<DbColumn> _columns = [];
+    private (string Key, string Value)? _lookup;
+    private string _password = string.Empty;
+    private string _editPassword = string.Empty;
+    private string _search = string.Empty;
+    private string _queryName = string.Empty;
+    private string _savedName = string.Empty;
+    private bool _confirmDelete;
+    private string? _busy;
+    private string? _message;
+    private bool _isError;
+    private CancellationTokenSource? _cts;
+
+    private DatabaseStore Store => _store!;
+    private bool Busy => _busy is not null;
+    private bool IsTable => _query.Mode == DbQueryMode.Table;
+    private bool CanFetch => _profile is not null && (IsTable ? _query.Table.Length > 0 : !string.IsNullOrWhiteSpace(_query.Sql));
+    private List<SavedDbQuery> Queries => Store.Settings.Queries.Where(q => q.ProfileId == _profile?.Id).ToList();
+
+    protected override void OnInitialized()
+    {
+        base.OnInitialized();
+        _store = new DatabaseStore();
+        _query = new DbQueryDefinition();
+        _detected = new DbColumnMapping();
+        SelectProfile((Store.Find(Store.Settings.LastProfileId) ?? Store.Settings.Profiles.FirstOrDefault())?.Id);
+        ApplyLookup();
+        Ui.Changed += OnLookupChanged;
+    }
+
+    public override void Dispose()
+    {
+        Ui.Changed -= OnLookupChanged;
+        _cts?.Cancel();
+        base.Dispose();
+    }
+
+    private void OnLookupChanged() => _ = InvokeAsync(ApplyLookup);
+
+    /// <summary>Listeden "Veritabanında ara" ile gelindiyse değeri ve o kaydın zaman çevresini hazırlar.</summary>
+    private void ApplyLookup()
+    {
+        if (Ui.DatabaseLookup is not { } lookup || lookup == _lookup) return;
+        _lookup = lookup;
+        var range = Ui.Selected?.Entry.Timestamp is { } at
+            ? new DbTimeRange { Kind = DbRangeKind.Custom, From = Minute(at.LocalDateTime.AddHours(-1)), To = Minute(at.LocalDateTime.AddHours(1)) }
+            : new DbTimeRange { Kind = DbRangeKind.Today };
+        _query = _query with { Mode = DbQueryMode.Table, IdentifierValue = lookup.Value, Range = range };
+        SuggestIdentifier();
+        StateHasChanged();
+    }
+
+    private static DateTime Minute(DateTime t) => new(t.Year, t.Month, t.Day, t.Hour, t.Minute, 0);
+
+    // ── Bağlantılar ──
+    private static bool AsksPassword(DbConnectionProfile p) => !p.UsesWindowsLogin && p.EncryptedPassword is null;
+
+    private void SelectProfile(string? id)
+    {
+        _profile = Store.Find(id);
+        _password = string.Empty;
+        _tables = null;
+        _confirmDelete = false;
+        _savedName = string.Empty;
+        ClearTable();
+        // Son tablo yalnız adıyla hazırlanır; sütunları kullanıcı isteyince getirilir.
+        if (_profile is not null && Store.Settings.LastTables.TryGetValue(_profile.Id, out var last) && last.IndexOf('.') is > 0 and var dot)
+            RestoreTable(last[..dot], last[(dot + 1)..]);
+    }
+
+    private void BeginEdit(DbConnectionProfile profile)
+    {
+        _edit = profile;
+        _editPassword = string.Empty;
+        Say(null);
+    }
+
+    private void CancelEdit()
+    {
+        _edit = null;
+        _editPassword = string.Empty;
+        Say(null);
+    }
+
+    /// <summary>Formdaki bilgileri denetler; sunucu ya da kullanıcı değiştiyse kayıtlı şifre yeni hedefe gönderilmez.</summary>
+    private bool PrepareEdit()
+    {
+        var p = _edit!;
+        (p.Name, p.Host, p.Database, p.User) = (p.Name.Trim(), p.Host.Trim(), p.Database.Trim(), p.User.Trim());
+        if (p.Validate() is { } error) return Fail(error);
+        if (Store.Find(p.Id) is { } old && (old.Host != p.Host || old.Port != p.Port || old.User != p.User || old.Provider != p.Provider))
+            p.EncryptedPassword = null;
+        return true;
+    }
+
+    private void SaveProfile()
+    {
+        if (!PrepareEdit()) return;
+        if (AsksPassword(_edit!) && _edit!.RememberPassword && _editPassword.Length == 0)
+        {
+            Fail("Şifreyi girin ya da \"Şifreyi sakla\" seçeneğini kapatın.");
+            return;
+        }
+        var (saved, typed) = (_edit!, _editPassword);
+        Store.SaveProfile(saved, typed);
+        CancelEdit();
+        SelectProfile(saved.Id);
+        if (!saved.RememberPassword) _password = typed;
+        Say("Bağlantı kaydedildi.");
+    }
+
+    private async Task TestAsync()
+    {
+        if (!PrepareEdit()) return;
+        var profile = _edit!.Clone();
+        var password = _editPassword.Length > 0 ? _editPassword : SecretProtector.Unprotect(profile.EncryptedPassword);
+        if (!CheckPassword(profile, password)) return;
+        await RunAsync("Bağlanılıyor…", async ct =>
+        {
+            var version = await new DbCatalog(DbDriver.For(profile.Provider), profile, password).TestConnectionAsync(ct);
+            Say($"Bağlantı başarılı ({DbDriver.NameOf(profile.Provider)} {version}).");
+        }, profile.Provider);
+    }
+
+    private void DeleteProfile()
+    {
+        if (!_confirmDelete)
+        {
+            _confirmDelete = true;
+            Say("Bağlantı ve ona ait kayıtlı sorgular silinecek; onaylamak için yeniden basın.");
+            return;
+        }
+        Store.DeleteProfile(_profile!.Id);
+        SelectProfile(Store.Settings.Profiles.FirstOrDefault()?.Id);
+        Say("Bağlantı silindi.");
+    }
+
+    private async Task ImportAsync()
+    {
+        try
+        {
+            if (await DatabaseStore.PickDBeaverFileAsync() is not { } path) return;
+            var result = DBeaverImport.ParseFile(path);
+            var (added, existing) = Store.Import(result.Profiles);
+            if (_profile is null) SelectProfile(Store.Settings.Profiles.FirstOrDefault()?.Id);
+            Say($"{added} bağlantı eklendi" + (existing > 0 ? $", {existing} zaten vardı" : "") +
+                (result.Skipped > 0 ? $", {result.Skipped} desteklenmediği için atlandı" : "") +
+                (added > 0 ? ". Kullanıcı ve şifreyi \"Düzenle\" ile tamamlayın." : "."));
+        }
+        catch (DbUserException ex)
+        {
+            Fail(ex.Message);
+        }
+    }
+
+    // ── Tablo ve sütunlar ──
+    private void ClearTable()
+    {
+        _columns = [];
+        _detected = new DbColumnMapping();
+        _query = _query with { Schema = string.Empty, Table = string.Empty, TimeColumn = null, IdentifierColumn = null, Filters = [], Mapping = new DbColumnMapping() };
+    }
+
+    private void RestoreTable(string schema, string table)
+    {
+        ClearTable();
+        var memory = Store.Recall(_profile!.Id, schema, table);
+        _query = _query with { Schema = schema, Table = table, TimeColumn = memory?.TimeColumn, Mapping = memory?.Mapping ?? new DbColumnMapping() };
+        SuggestIdentifier();
+    }
+
+    private bool IsSelected(DbTable t) => t.Schema == _query.Schema && t.Name == _query.Table;
+
+    private Task SearchKeyAsync(KeyboardEventArgs e) => e.Key == "Enter" && !Busy ? ListTablesAsync() : Task.CompletedTask;
+
+    private Task ListTablesAsync() => WithCatalogAsync("Tablolar getiriliyor…", async (catalog, ct) =>
+    {
+        _tables = await catalog.ListTablesAsync(_search, ct);
+    });
+
+    private Task LoadColumnsAsync(string schema, string table) => WithCatalogAsync("Sütunlar getiriliyor…", async (catalog, ct) =>
+    {
+        var columns = await catalog.ListColumnsAsync(schema, table, ct);
+        if (columns.Count == 0)
+        {
+            Fail("Tablo bulunamadı ya da okuma yetkiniz yok.");
+            return;
+        }
+        if (schema != _query.Schema || table != _query.Table) RestoreTable(schema, table);
+        _columns = columns;
+        _detected = DbColumnRoles.Detect(columns.Select(c => c.Name).ToList());
+        if (_query.TimeColumn is null || columns.All(c => c.Name != _query.TimeColumn))
+            _query = _query with { TimeColumn = DbColumnRoles.SuggestTimeColumn(columns) };
+        if (_query.TimeColumn is null && _query.Range.Kind != DbRangeKind.All)
+            _query = _query with { Range = new DbTimeRange { Kind = DbRangeKind.All } };
+        SuggestIdentifier();
+    });
+
+    private void SuggestIdentifier()
+    {
+        if (_lookup is not { } lookup || _profile is null || _query.Table.Length == 0) return;
+        var remembered = Store.Recall(_profile.Id, _query.Schema, _query.Table)?.IdentifierColumns.GetValueOrDefault(lookup.Key);
+        if (_columns.Count == 0) _query = _query with { IdentifierColumn = remembered };
+        else if (DbColumnRoles.SuggestIdentifierColumn(lookup.Key, _columns, remembered) is { } column)
+            _query = _query with { IdentifierColumn = column };
+    }
+
+    private RenderFragment ColumnSelect(string label, string? value, Action<string?> set, Func<DbColumn, bool> usable, string empty) =>
+        @<select class="db-input" aria-label="@label" value="@(value ?? "")" @onchange="e => set(Blank(e))">
+            <option value="">@empty</option>
+            @if (!string.IsNullOrEmpty(value) && !_columns.Any(c => c.Name == value && usable(c)))
+            {
+                <option value="@value">@value</option>
+            }
+            @foreach (var c in _columns.Where(usable))
+            {
+                <option value="@c.Name">@c.Name</option>
+            }
+        </select>;
+
+    private static string? Blank(ChangeEventArgs e) => string.IsNullOrWhiteSpace(e.Value?.ToString()) ? null : e.Value!.ToString()!.Trim();
+
+    private void SetFilter(int index, DbFilter? filter)
+    {
+        var filters = _query.Filters.ToList();
+        if (filter is null) filters.RemoveAt(index);
+        else filters[index] = filter;
+        _query = _query with { Filters = filters };
+    }
+
+    private void SetMode(DbQueryMode mode) => _query = _query with { Mode = mode };
+
+    private string RangeKey => _query.Range.Kind == DbRangeKind.LastMinutes
+        ? Ranges.FirstOrDefault(r => r.Key == $"m{_query.Range.Minutes}").Key ?? "other"
+        : Ranges.First(r => r.Range.Kind == _query.Range.Kind).Key;
+
+    private void SetRange(string? key)
+    {
+        var range = Ranges.FirstOrDefault(r => r.Key == key).Range;
+        if (range is null) return;
+        if (range.Kind == DbRangeKind.Custom) range = range with { From = DateTime.Today, To = Minute(DateTime.Now) };
+        _query = _query with { Range = range };
+    }
+
+    private void SetRowCap(ChangeEventArgs e)
+    {
+        if (int.TryParse(e.Value?.ToString(), out var cap)) _query = _query with { RowCap = Math.Clamp(cap, 1, DbQueryDefinition.MaxRowCap) };
+    }
+
+    private static string Local(DateTime? t) => t?.ToString("yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture) ?? string.Empty;
+
+    private static DateTime? ParseLocal(ChangeEventArgs e) =>
+        DateTime.TryParse(e.Value?.ToString(), CultureInfo.InvariantCulture, DateTimeStyles.None, out var t) ? t : null;
+
+    // ── Kayıtlı sorgular ──
+    private void LoadQuery(string? name)
+    {
+        _savedName = name ?? string.Empty;
+        if (Queries.FirstOrDefault(q => q.Name == name)?.Query is not { } query) return;
+        if (query.Schema != _query.Schema || query.Table != _query.Table)
+        {
+            _columns = [];
+            _detected = new DbColumnMapping();
+        }
+        _query = query with { IdentifierValue = _query.IdentifierValue };
+        _queryName = _savedName;
+        Say(null);
+    }
+
+    private void SaveQuery()
+    {
+        Store.SaveQuery(_queryName, _profile!.Id, _query);
+        _savedName = _queryName.Trim();
+        Say("Sorgu kaydedildi.");
+    }
+
+    private void DeleteQuery()
+    {
+        Store.Settings.Queries.RemoveAll(q => q.ProfileId == _profile!.Id && q.Name == _savedName);
+        Store.Save();
+        _savedName = string.Empty;
+        Say("Sorgu silindi.");
+    }
+
+    // ── Çalıştırma ──
+    private void Fetch()
+    {
+        var profile = _profile!;
+        if (IsTable && !string.IsNullOrWhiteSpace(_query.IdentifierValue) && _query.IdentifierColumn is null)
+        {
+            Fail("Aranan değer için bir kimlik sütunu seçin.");
+            return;
+        }
+        // Sütunlar henüz getirilmediyse (kayıtlı sorgu) aynı denetim okuma sırasında yapılır.
+        if ((!IsTable || _columns.Count > 0) && DbEntrySource.Check(profile.Provider, _query, _columns, DateTime.Now) is { } error)
+        {
+            Fail(error);
+            return;
+        }
+        var password = PasswordOf(profile);
+        if (!CheckPassword(profile, password)) return;
+
+        var (ui, cap) = (Ui, _query.EffectiveRowCap);
+        var source = new DbEntrySource(DbDriver.For(profile.Provider), profile, password, _query, s => Report(ui, profile.Provider, cap, s));
+        if (!Session.Enqueue(source))
+        {
+            Fail("Aynı sorgu az önce eklendi; bir saniye sonra yeniden deneyin.");
+            return;
+        }
+        Store.Remember(profile.Id, _query, _lookup?.Key);
+        Ui.ClosePanel();
+        Ui.ShowToast("Sorgu çalışıyor; sonuç Dosyalar panelinde görünecek.");
+    }
+
+    private static void Report(UiState ui, DbProvider provider, int cap, DbReadSummary s)
+    {
+        if (s.ErrorCode is not null)
+        {
+            AppLog.Warn($"Veritabanı okunamadı ({DbDriver.NameOf(provider)}): {s.ErrorCode}");
+            ui.ShowToast("Veritabanı okunamadı; nedeni Dosyalar panelinde.");
+        }
+        else if (s.CapReached) ui.ShowToast($"{cap.ToString("N0", Tr)} satır sınırına ulaşıldı; daha fazlası var. Aralığı daraltın ya da sınırı artırın.");
+        else if (s.Rows == 0) ui.ShowToast("Sorgu hiç kayıt döndürmedi.");
+        else if (s.TruncatedCells > 0) ui.ShowToast($"{s.TruncatedCells} çok uzun alan kısaltıldı.");
+    }
+
+    private string? PasswordOf(DbConnectionProfile p) =>
+        AsksPassword(p) ? _password : SecretProtector.Unprotect(p.EncryptedPassword);
+
+    private bool CheckPassword(DbConnectionProfile profile, string? password)
+    {
+        if (profile.UsesWindowsLogin || !string.IsNullOrEmpty(password)) return true;
+        return Fail(profile.EncryptedPassword is null
+            ? "Şifreyi girin."
+            : "Kayıtlı şifre bu Windows kullanıcısıyla açılamadı; \"Düzenle\" ile yeniden girin.");
+    }
+
+    private Task WithCatalogAsync(string text, Func<DbCatalog, CancellationToken, Task> action)
+    {
+        var profile = _profile!;
+        var password = PasswordOf(profile);
+        return CheckPassword(profile, password)
+            ? RunAsync(text, ct => action(new DbCatalog(DbDriver.For(profile.Provider), profile, password), ct), profile.Provider)
+            : Task.CompletedTask;
+    }
+
+    private async Task RunAsync(string text, Func<CancellationToken, Task> action, DbProvider provider)
+    {
+        Say(null);
+        _busy = text;
+        using var cts = _cts = new CancellationTokenSource();
+        try
+        {
+            await action(cts.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            Say("İptal edildi.");
+        }
+        catch (DbUserException ex)
+        {
+            AppLog.Warn($"Veritabanı ({DbDriver.NameOf(provider)}): {ex.Code}");
+            Fail(ex.Message);
+        }
+        finally
+        {
+            _busy = null;
+            _cts = null;
+        }
+    }
+
+    private void Say(string? message) => (_message, _isError) = (message, false);
+
+    private bool Fail(string message)
+    {
+        (_message, _isError) = (message, true);
+        return false;
+    }
+}

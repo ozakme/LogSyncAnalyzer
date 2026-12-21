@@ -349,8 +349,9 @@ html.resizing.y, html.resizing.y * { cursor: row-resize !important; }
 .active-filters .chip.hidden-src b { color: var(--muted); }
 .chip-text { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-.menu-backdrop { position: fixed; inset: 0; z-index: 40; }
-.menu { position: fixed; z-index: 41; width: 240px; padding: 5px; background: var(--surface); border: 1px solid var(--border-strong); border-radius: 8px; box-shadow: var(--shadow); }
+/* Yapay zekâ yan panelinin (45) üstünde, pencerelerin (50) altında. */
+.menu-backdrop { position: fixed; inset: 0; z-index: 46; }
+.menu { position: fixed; z-index: 47; width: 240px; padding: 5px; background: var(--surface); border: 1px solid var(--border-strong); border-radius: 8px; box-shadow: var(--shadow); }
 .menu button { display: block; width: 100%; padding: 6px 9px; text-align: left; background: none; border: 0; border-radius: 5px; cursor: pointer; }
 .menu button:hover, .menu button:focus-visible { background: var(--accent-weak); outline: 0; }
 .menu hr { margin: 4px 0; border: 0; border-top: 1px solid var(--border); }

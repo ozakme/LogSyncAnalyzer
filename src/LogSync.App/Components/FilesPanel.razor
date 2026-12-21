@@ -25,13 +25,13 @@
                     @switch (f.State)
                     {
                         case FileState.Queued:
-                            <span>Sırada · @Display.Size(f.SizeBytes)</span>
+                            <span>Sırada@(f.Source is null ? " · " + Display.Size(f.SizeBytes) : "")</span>
                             break;
                         case FileState.Loading:
                             <span>%@((int)(f.Progress * 100)) · @Display.Count(f.EntryCount) kayıt</span>
                             break;
                         case FileState.Ready:
-                            <span>@f.Parser · @Display.Count(f.EntryCount) kayıt · @Display.Size(f.SizeBytes)</span>
+                            <span>@f.Parser · @Display.Count(f.EntryCount) kayıt@(f.Source is null ? " · " + Display.Size(f.SizeBytes) : "")</span>
                             @if (f.ErrorCount > 0)
                             {
                                 <span class="warn" title="Okunamayan/bozuk kayıt sayısı"> · ⚠ @f.ErrorCount</span>
@@ -50,7 +50,10 @@
                     <div class="bar"><div style="width:@((f.Progress * 100).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture))%"></div></div>
                 }
                 <div class="file-actions">
-                    <button class="link" title="Klasörde göster" @onclick="() => Desktop.ShowInExplorerAsync(f.Path)">📂</button>
+                    @if (f.Source is null)
+                    {
+                        <button class="link" title="Klasörde göster" @onclick="() => Desktop.ShowInExplorerAsync(f.Path)">📂</button>
+                    }
                     <button class="link" title="Kaldır" disabled="@(f.State == FileState.Loading)" @onclick="() => Session.RemoveFileAsync(f.Path)">✕</button>
                 </div>
             </li>

@@ -1,0 +1,41 @@
+@inherits StateComponent
+@inject SettingsService Settings
+
+<div class="modal-backdrop" @onclick="Ui.ClosePanel">
+    <div class="modal modes" @onclick:stopPropagation="true" role="dialog" aria-label="Modlar">
+        <h2>Modlar</h2>
+        <p class="muted small">Hepsi kapalıyken uygulama yalnız dosyalarla çalışır ve ağa bağlanmaz.</p>
+
+        <label class="mode">
+            <input type="checkbox" checked="@M.Insights" @onchange="e => Set(m => m with { Insights = (bool)e.Value! })" />
+            <span><b>Analiz</b> <i class="tag">yerel</i><br /><small>Aynı hataları gruplar, yavaş servis çağrılarını listeler.</small></span>
+        </label>
+        <label class="mode">
+            <input type="checkbox" checked="@M.Database" @onchange="e => Set(m => m with { Database = (bool)e.Value! })" />
+            <span><b>Veritabanı</b> <i class="tag net">ağ kullanır</i><br /><small>Log tablolarını yalnız SELECT ile okur. Yalnız sizin girdiğiniz sunucuya bağlanır.</small></span>
+        </label>
+        <label class="mode">
+            <input type="checkbox" checked="@M.Ai" @onchange="e => Set(m => m with { Ai = (bool)e.Value! })" />
+            <span><b>Yapay zekâ</b> <i class="tag net">ağ kullanır</i><br /><small>Seçtiğiniz kayıtları, önizlemeyi onayladığınızda girdiğiniz adrese gönderir. Kişisel bilgiler maskelenir.</small></span>
+        </label>
+
+        @if (M.UsesNetwork)
+        {
+            <p class="warn small">Ağ kullanan modlar için kurumunuzun izni gerekebilir. Log içeriğini kurum dışı bir yapay zekâ servisine göndermeden önce onay alın.</p>
+        }
+
+        <div class="modal-actions">
+            <button class="btn primary" @onclick="Ui.ClosePanel">Tamam</button>
+        </div>
+    </div>
+</div>
+
+@code {
+    private ModeSettings M => Settings.Current.Modes;
+
+    private void Set(Func<ModeSettings, ModeSettings> change)
+    {
+        Settings.Update(s => s with { Modes = change(s.Modes) });
+        Ui.NotifyChanged();
+    }
+}

@@ -21,6 +21,14 @@ public sealed record FollowTarget(string SourcePath, string? Key, string Value)
     }
 }
 
+public enum AiTask { ExplainError, ExplainPair, SummarizeFlow, TicketDraft }
+
+/// <summary>Kullanıcının yapay zekâya sormak istediği kayıtlar. Gönderim yok; panel önce önizleme gösterir.</summary>
+public sealed record AiRequest(AiTask Task, IReadOnlyList<LogEntry> Entries);
+
+/// <summary>Açık mod penceresi. DatabaseLookup doluysa veritabanı penceresi o kimlikle açılır.</summary>
+public enum ModePanel { None, Modes, Database, Insights, Ai }
+
 public sealed record RowMenuState(EntryRow Row, double X, double Y);
 
 /// <summary>
@@ -233,6 +241,57 @@ public sealed class UiState : IDisposable
             SelectAndScroll(rows[i]);
             return;
         }
+    }
+
+    // ── Modlar ──
+    public ModePanel Panel { get; private set; }
+    public AiRequest? Ai { get; private set; }
+    public (string Key, string Value)? DatabaseLookup { get; private set; }
+
+    public void OpenPanel(ModePanel panel)
+    {
+        Menu = null;
+        DatabaseLookup = null;
+        Ai = null;
+        Panel = panel;
+        Changed?.Invoke();
+    }
+
+    public void ClosePanel() => OpenPanel(ModePanel.None);
+
+    public void AskAi(AiTask task, IReadOnlyList<LogEntry> entries)
+    {
+        OpenPanel(ModePanel.Ai);
+        Ai = new AiRequest(task, entries);
+        Changed?.Invoke();
+    }
+
+    public void LookupInDatabase(string key, string value)
+    {
+        OpenPanel(ModePanel.Database);
+        DatabaseLookup = (key, value);
+        Changed?.Invoke();
+    }
+
+    /// <summary>Kaydı listede seçer ve ona kaydırır; filtreler yüzünden listede yoksa false.</summary>
+    public bool GoToEntry(long id)
+    {
+        if (Result.Rows.FirstOrDefault(r => r.Entry.Id == id) is not { } row) return false;
+        SelectAndScroll(row);
+        return true;
+    }
+
+    /// <summary>Önerilen filtreleri mevcutların yerine koyar (doğal dille arama).</summary>
+    public void ApplyFilters(IEnumerable<string> keywords, IEnumerable<string> excludes, IEnumerable<LogLevel> levels,
+        IEnumerable<LogDirection> directions, DateOnly? dateFrom, DateOnly? dateTo, TimeOnly? timeFrom, TimeOnly? timeTo)
+    {
+        ResetFilters();
+        Keywords.AddRange(keywords);
+        Excludes.AddRange(excludes);
+        Levels.UnionWith(levels);
+        Directions.UnionWith(directions);
+        (DateFrom, DateTo, TimeFrom, TimeTo) = (dateFrom, dateTo, timeFrom, timeTo);
+        Refresh();
     }
 
     private void SelectAndScroll(EntryRow row)

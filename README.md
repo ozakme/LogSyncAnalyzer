@@ -22,8 +22,22 @@ Servis, veritabanı, mobil ve sunucu loglarını tek ekranda açıp **bir reques
 | E2E_SALE_LOG, WS_LOG_E2ESALE | 9/9, 10/10 |
 | iOS ApiTest / OkHttp | 46/46, 59/62 |
 
+## Modlar
+Üst çubuktaki **⚙ Modlar** ile tek tek açılır; hepsi kapalı başlar. Kapalı modun menüsü görünmez, DLL'i yüklenmez.
+
+| Mod | Ne yapar | Ağ |
+|---|---|---|
+| Analiz | Aynı hataları gruplar, yavaş servis çağrılarını listeler | Yok |
+| Veritabanı | Oracle, SQL Server ve PostgreSQL'deki log tablolarını okur; sütun eşleme, kayıtlı sorgular, DBeaver'dan bağlantı bilgisi alma | Girdiğiniz sunucu |
+| Yapay zekâ | Seçilen kaydı, çifti ya da akışı yorumlar; hata kaydı taslağı yazar; cümleden filtre üretir. Claude ya da OpenAI uyumlu (kurum içi de olabilir) sunucu | Girdiğiniz adres |
+
+- **Veritabanı:** Uygulama yalnız tek bir SELECT kabul eder; süre ve satır sınırı vardır. Asıl güvence, yalnız SELECT yetkisi olan bir veritabanı kullanıcısıdır.
+- **Yapay zekâ:** Gönderilecek metin önce ekranda gösterilir, onaydan sonra gider. TCKN, telefon, oturum, ad ve adres gibi bilgiler maskelenir; maskeleme serbest metindeki her adı yakalayamaz.
+- Şifre ve API anahtarı Windows DPAPI ile kullanıcıya bağlı şifrelenir.
+- Ağ kullanan modlar için kurum izni gerekebilir.
+
 ## Güvenlik
-- Uygulama port açmaz ve ağa bağlanmaz. Arayüz WebView2 içinde süreç içi sanal bir adresten (`https://0.0.0.1/`) sunulur.
+- Uygulama port açmaz. Modlar kapalıyken ağa bağlanmaz; açıkken yalnız sizin girdiğiniz adrese, siz işlem başlatınca bağlanır. Arayüz WebView2 içinde süreç içi sanal bir adresten (`https://0.0.0.1/`) sunulur.
 - Uygulama dışına gezinme ve yeni pencere açma engellenir. CSP yalnızca uygulamanın kendi betiklerine izin verir. Release derlemesinde geliştirici araçları ve sağ tık menüsü kapalıdır.
 - Yayın klasör tabanlıdır. Sıkıştırılmış tek dosya (self-extract) paketler EDR yazılımlarında şüpheli göründüğü için kullanılmaz. Exe'nin kurum sertifikasıyla imzalanması önerilir.
 - Uygulama günlüğü (`%LOCALAPPDATA%\LogSync\logs`) mesaj gövdesi içermez. Geçici depo (`%LOCALAPPDATA%\LogSync\sessions`) kapanışta silinir; 24 saatten eski artıklar açılışta temizlenir.
@@ -35,6 +49,8 @@ src/LogSync.Core       Modeller ve sözleşmeler (LogEntry, LogExchange, ILogPar
 src/LogSync.Parsing    Akış tabanlı parser'lar, kodlama tespiti, FileLoader
 src/LogSync.Analysis   Eşleştirme, arama, karşılaştırma, biçimlendirme, dışa aktarma
 src/LogSync.Storage    SQLite + FTS5 gövde deposu
+src/LogSync.Database   İsteğe bağlı mod: salt okunur veritabanı kaynağı
+src/LogSync.Ai         İsteğe bağlı mod: maskeleme ve yapay zekâ istemcisi
 src/LogSync.App        WPF + Blazor Hybrid arayüz (LogSyncAnalyzer.exe)
 src/LogSyncAnalyzer    v4 (yalnız referans)
 tests/*                Katman testleri + gerçek örneklerle entegrasyon testleri

@@ -1,4 +1,5 @@
 @inherits StateComponent
+@inject SettingsService Settings
 
 @if (Ui.Menu is { } menu)
 {
@@ -22,10 +23,32 @@
             <button role="menuitem" title="@session.Value" @onclick="() => Ui.StartFollow(session)">Oturumu izle</button>
         }
         <button role="menuitem" @onclick="() => { Ui.CloseMenu(); Ui.FindRelated(row.Exchange); }">İlişkilileri bul</button>
+        @if (Settings.Current.Modes.Database && row.Entry.Identifiers.Count > 0)
+        {
+            <hr />
+            @foreach (var (key, values) in row.Entry.Identifiers.Take(4))
+            {
+                <button role="menuitem" title="@values[0]" @onclick="() => Ui.LookupInDatabase(key, values[0])">Veritabanında ara: @key</button>
+            }
+        }
+        @if (Settings.Current.Modes.Ai)
+        {
+            <hr />
+            <button role="menuitem" @onclick="() => Ui.AskAi(AiTask.ExplainError, [row.Entry])">✦ Bu kaydı yorumla</button>
+            @if (row.Exchange is { Request: { } req, Response: { } res })
+            {
+                <button role="menuitem" @onclick="() => Ui.AskAi(AiTask.ExplainPair, [req, res])">✦ Bu çifti açıkla</button>
+            }
+            @if (Ui.Follow is not null)
+            {
+                <button role="menuitem" @onclick="() => Ui.AskAi(AiTask.SummarizeFlow, Ui.Result.Rows.Select(r => r.Entry).ToList())">✦ İzlenen akışı özetle</button>
+            }
+            <button role="menuitem" @onclick="() => Ui.AskAi(AiTask.TicketDraft, row.Exchange is { Request: { } q, Response: { } s } ? [q, s] : [row.Entry])">✦ Hata kaydı taslağı</button>
+        }
     </div>
 }
 
 @code {
     private static string Position(RowMenuState m) => string.Create(System.Globalization.CultureInfo.InvariantCulture,
-        $"left:min({m.X:0}px, calc(100vw - 250px));top:min({m.Y:0}px, calc(100vh - 220px))");
+        $"left:min({m.X:0}px, calc(100vw - 250px));top:min({m.Y:0}px, calc(100vh - 460px))");
 }
