@@ -1,3 +1,4 @@
+using LogSync.Analysis.Pairing;
 using LogSync.Core.Models;
 
 namespace LogSync.App.Components.Shared;
@@ -48,14 +49,6 @@ public static class Display
         _ => "—",
     };
 
-    /// <summary>Exchange'in iki tarafından en ağır seviye.</summary>
-    public static LogLevel WorstLevel(LogExchange ex)
-    {
-        var a = ex.Request?.Level ?? LogLevel.Unknown;
-        var b = ex.Response?.Level ?? LogLevel.Unknown;
-        return a > b ? a : b;
-    }
-
     public static string PairMethodText(PairingMethod m) => m switch
     {
         PairingMethod.SameRecord => "Aynı kayıt",
@@ -63,15 +56,39 @@ public static class Display
         PairingMethod.ThreadAndOperation => "Thread + operasyon",
         PairingMethod.UrlOrder => "URL sırası",
         PairingMethod.BlockOrder => "Blok sırası",
+        PairingMethod.Manual => "Elle seçildi",
         _ => "Eşleşme yok",
     };
 
-    /// <summary>Satırdaki çift durumu: complete | req-only | res-only | single.</summary>
-    public static string PairKind(LogExchange ex)
+    /// <summary>Kaydı eşi olmadan, tek başına gösteren exchange.</summary>
+    public static LogExchange Single(LogEntry e) =>
+        e.Direction == LogDirection.Response ? new LogExchange { Response = e } : new LogExchange { Request = e };
+
+    /// <summary>Kaydın yön etiketi: (css sınıfı, metin).</summary>
+    public static (string Css, string Text) Direction(LogEntry e) => e.Direction switch
     {
-        if (ex.IsComplete) return "complete";
-        if (ex.Response is not null) return "res-only";
-        return ex.Primary.Direction == LogDirection.Request ? "req-only" : "single";
+        LogDirection.Request => ("req", "REQ"),
+        LogDirection.Response => ("res", "RES"),
+        _ => ("", "LOG"),
+    };
+
+    public static string Delay(TimeSpan? d) => d switch
+    {
+        null => "süre bilinmiyor",
+        { Ticks: < 0 } x => "-" + Duration(x.Negate()),
+        var x => "+" + Duration(x),
+    };
+
+    public static string Reasons(PairCandidate c)
+    {
+        var r = c.Reasons;
+        var parts = new List<string>();
+        if (r.HasFlag(CandidateReasons.SameKey)) parts.Add("aynı mesaj kimliği");
+        if (r.HasFlag(CandidateReasons.Operation)) parts.Add("aynı operasyon");
+        if (r.HasFlag(CandidateReasons.Endpoint)) parts.Add("aynı adres");
+        if (r.HasFlag(CandidateReasons.Thread)) parts.Add("aynı thread");
+        if (r.HasFlag(CandidateReasons.Identifier)) parts.Add("ortak TCKN/GSM/GUID");
+        return parts.Count > 0 ? string.Join(" · ", parts) : c.Delay is null ? "yalnız dosyadaki sırası yakın" : "yalnız zamanı yakın";
     }
 
     public static string Title(LogExchange ex)

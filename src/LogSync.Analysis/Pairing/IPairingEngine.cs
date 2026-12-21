@@ -13,6 +13,13 @@ public interface IPairingEngine
     /// yüklemesinden sonra oturumdaki tüm kayıtlarla yeniden çağırabilir (1M kayıt ≈ 1-2 sn).
     /// </summary>
     IReadOnlyList<LogExchange> Pair(IEnumerable<LogEntry> entries, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Kullanıcının seçtiği eşleri (request Id → response Id) kurallardan önce bağlar;
+    /// kurallar kalan kayıtlara uygulanır. Artık yüklü olmayan kayıtların bağları atlanır.
+    /// </summary>
+    IReadOnlyList<LogExchange> Pair(IEnumerable<LogEntry> entries, IReadOnlyDictionary<long, long> manualLinks,
+        CancellationToken cancellationToken = default);
 }
 
 public sealed record PairingOptions

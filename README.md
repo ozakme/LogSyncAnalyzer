@@ -1,6 +1,6 @@
 # LogSyncAnalyzer (v5)
 
-Servis, veritabanı, mobil ve sunucu loglarını tek ekranda açıp **request/response çiftlerini otomatik eşleştiren**, TCKN/GSM/GUID gibi kimliklerle arayan Windows masaüstü uygulaması.
+Servis, veritabanı, mobil ve sunucu loglarını tek ekranda açıp **bir request'in response'unu (ya da tersini) tek tuşla bulan**, TCKN/GSM/GUID gibi kimliklerle arayan Windows masaüstü uygulaması.
 
 ## Neler değişti (v4 → v5)
 - **Request/response eşleştirme motoru.** v4'te eşleştirme yoktu ve kimlik çoğu zaman çiftin yalnız bir tarafında olduğundan arama diğer tarafı kaçırıyordu. v5 şu sırayla eşler:
@@ -9,7 +9,8 @@ Servis, veritabanı, mobil ve sunucu loglarını tek ekranda açıp **request/re
   3. Aynı thread ve uyumlu operasyon adı (svclog; ActivityID her zaman sıfır olduğu için).
   4. Aynı URL ile sıra.
   5. Ardışık blok.
-- **Çift bazlı arama.** Çiftin bir tarafı eşleşirse iki tarafı da gelir. Anahtar kelimeler VEYA ile bağlanır; hariç tutma her iki tarafa bakar.
+- **Düz liste, istenince eşleşme.** Her request ve response ayrı satırdadır; eşleştirme arka planda durur. Kayıt seçiliyken **Response'u bul / Request'i bul** karşı kayda gider ve ikisini yan yana açar. Kesin eş yoksa ya da eş yanlışsa olası kayıtlar gerekçesiyle listelenir; seçiminiz dosyalar temizlenene ya da uygulama kapanana kadar geçerlidir.
+- **Eşini de getiren arama.** Aranan değer yalnız bir taraftaysa karşı kayıt da "eşi" etiketiyle gelir. Anahtar kelimeler VEYA ile bağlanır; hariç tutma her iki tarafa bakar.
 - **Kimlik çıkarımında 10.000 karakter sınırı yok.** Gövdeler diskte geçici bir SQLite deposunda tutulur ve FTS5 trigram indeksiyle aranır; Türkçe I/ı/İ/i eşit sayılır.
 - **Bilinmeyen zaman damgası "şimdi" sayılmaz.** Bu kayıtlar işaretlenir ve zaman filtresinde elenmez.
 - **Yeni arayüz.** WPF + Blazor Hybrid. İçinde zaman akışı ve dosya bazlı yan yana görünüm, request/response detay paneli, ilişkilileri bul, karşılaştırma ve Excel/CSV/JSON dışa aktarma bulunur.

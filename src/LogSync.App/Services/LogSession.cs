@@ -44,6 +44,8 @@ public sealed class LogSession : IDisposable
 
     private ILogRepository? _repository;
     private IReadOnlyList<LogExchange> _exchanges = [];
+    private EntryIndex _index = EntryIndex.Empty;
+    private readonly Dictionary<long, long> _manualLinks = new(); // request Id → response Id; _entriesGate korur
     private CancellationTokenSource _loadCts = new();
     private CancellationTokenSource? _searchCts;
     private long _nextId;
@@ -210,8 +212,15 @@ public sealed class LogSession : IDisposable
     private void Repair()
     {
         LogEntry[] snapshot;
-        lock (_entriesGate) snapshot = _entries.ToArray();
-        _exchanges = _pairing.Pair(snapshot);
+        Dictionary<long, long> links;
+        lock (_entriesGate)
+        {
+            snapshot = _entries.ToArray();
+            links = new Dictionary<long, long>(_manualLinks);
+        }
+        var exchanges = _pairing.Pair(snapshot, links);
+        _index = EntryIndex.Build(exchanges);
+        _exchanges = exchanges;
         Changed?.Invoke();
     }
 
@@ -257,8 +266,10 @@ public sealed class LogSession : IDisposable
             {
                 _entries.Clear();
                 _files.Clear();
+                _manualLinks.Clear();
             }
             _exchanges = [];
+            _index = EntryIndex.Empty;
             _repository?.Dispose();
             _repository = null;
             _nextId = 0;
@@ -274,21 +285,58 @@ public sealed class LogSession : IDisposable
     /// Arama yapar; yeni bir arama gelirse öncekini iptal eder (son istek kazanır).
     /// İptal edilen arama için null döner.
     /// </summary>
-    public async Task<SearchResult?> SearchAsync(SearchQuery query)
+    public async Task<EntrySearchResult?> SearchAsync(SearchQuery query)
     {
         var cts = new CancellationTokenSource();
         var previous = Interlocked.Exchange(ref _searchCts, cts);
         previous?.Cancel();
 
-        var exchanges = _exchanges;
+        var index = _index;
         var repo = _repository;
         try
         {
-            return await Task.Run(() => _search.Search(exchanges, repo, query, cts.Token), cts.Token);
+            return await Task.Run(() => _search.SearchEntries(index, repo, query, cts.Token), cts.Token);
         }
         catch (OperationCanceledException)
         {
             return null;
+        }
+    }
+
+    public Task<IReadOnlyList<PairCandidate>> FindCandidatesAsync(LogEntry entry)
+    {
+        var index = _index;
+        return Task.Run(() => PairCandidateFinder.Find(index, entry));
+    }
+
+    public LogExchange? FindExchange(long entryId) =>
+        _exchanges.FirstOrDefault(x => x.Request?.Id == entryId || x.Response?.Id == entryId);
+
+    /// <summary>Kullanıcının seçtiği eşi bağlar ve yeniden eşleştirir; iki tarafın önceki elle bağları düşer.</summary>
+    public Task LinkAsync(LogEntry request, LogEntry response) => ChangeLinksAsync(request.Id, response.Id, link: true);
+
+    /// <summary>Elle kurulan bağı kaldırır; kayıtlar yeniden otomatik eşleştirilir.</summary>
+    public Task UnlinkAsync(LogEntry request, LogEntry response) => ChangeLinksAsync(request.Id, response.Id, link: false);
+
+    private async Task ChangeLinksAsync(long requestId, long responseId, bool link)
+    {
+        await _loadGate.WaitAsync();
+        try
+        {
+            await Task.Run(() =>
+            {
+                lock (_entriesGate)
+                {
+                    foreach (var old in _manualLinks.Where(l => l.Key == requestId || l.Value == responseId).Select(l => l.Key).ToList())
+                        _manualLinks.Remove(old);
+                    if (link) _manualLinks[requestId] = responseId;
+                }
+                Repair();
+            });
+        }
+        finally
+        {
+            _loadGate.Release();
         }
     }
 

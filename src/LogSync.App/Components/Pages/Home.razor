@@ -23,7 +23,7 @@
         }
         else
         {
-            <ExchangeTable Rows="Ui.Result.Rows" />
+            <EntryTable Rows="Ui.Result.Rows" />
         }
     </main>
 
@@ -122,11 +122,11 @@
         Ui.Select(rows[next]);
     }
 
-    private static int IndexOf(IReadOnlyList<LogSync.Analysis.Search.SearchRow> rows, LogSync.Analysis.Search.SearchRow row)
+    private static int IndexOf(IReadOnlyList<EntryRow> rows, EntryRow row)
     {
-        var id = row.Exchange.Primary.Id;
+        var id = row.Entry.Id;
         for (var i = 0; i < rows.Count; i++)
-            if (rows[i].Exchange.Primary.Id == id) return i;
+            if (rows[i].Entry.Id == id) return i;
         return -1;
     }
 

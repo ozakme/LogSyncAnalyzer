@@ -12,10 +12,10 @@ else
     <div class="by-file cols-@files.Count">
         @foreach (var f in files)
         {
-            var rows = Ui.Result.Rows.Where(r => string.Equals(r.Exchange.Primary.SourcePath, f.Path, StringComparison.OrdinalIgnoreCase)).ToList();
+            var rows = Ui.Result.Rows.Where(r => string.Equals(r.Entry.SourcePath, f.Path, StringComparison.OrdinalIgnoreCase)).ToList();
             <div class="by-file-col">
                 <div class="by-file-head" title="@f.Path">@f.Name <span class="badge">@Display.Count(rows.Count)</span></div>
-                <ExchangeTable Rows="rows" ShowFile="false" />
+                <EntryTable Rows="rows" ShowFile="false" />
             </div>
         }
     </div>

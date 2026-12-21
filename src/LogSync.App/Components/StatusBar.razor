@@ -1,7 +1,7 @@
 @inherits StateComponent
 
 @{
-    var s = Ui.Result.Summary;
+    var s = Ui.Result;
 }
 <footer class="statusbar">
     @if (Session.IsLoading)
@@ -14,8 +14,7 @@
         <span class="busy">Aranıyor…</span>
     }
     <span>@Display.Count(Session.EntryCount) kayıt</span>
-    <span>@Display.Count(s.TotalExchanges) işlem</span>
-    <span title="Eşleşmiş request/response çiftleri">✔ @Display.Count(s.CompletePairs) çift</span>
+    <span title="Gösterilen kayıtların arka planda eşi bulunan çiftleri">✔ @Display.Count(s.CompletePairs) çift</span>
     <span class="@(s.RequestOnly > 0 ? "warn" : "")" title="Response'u bulunamayan request'ler">⚠ @Display.Count(s.RequestOnly) cevapsız</span>
     <span title="Request'i bulunamayan response'lar">@Display.Count(s.ResponseOnly) sahipsiz</span>
     <span class="sep"></span>

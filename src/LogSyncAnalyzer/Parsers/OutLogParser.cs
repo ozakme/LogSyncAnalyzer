@@ -18,7 +18,7 @@ namespace LogSyncAnalyzer.Parsers
         private static partial Regex AnsiColorRegex();
 
         // WebLogic .out formatını parse eden ana regex
-        // Örnek temiz satır: 2025-12-29 18:43:16,423 INFO [[ACTIVE] ExecuteThread: '7' for queue: 'weblogic.kernel.Default (self-tuning)'] [ADSL_NO=8830466972][Session=XfFqxu6l4xmOL...] tr.com.turktelekom.oim.filter.LogHeaderFilter: https://regonlineislemler.turktelekom.com.tr/
+        // Örnek temiz satır: 2025-12-29 18:43:16,423 INFO [[ACTIVE] ExecuteThread: '7' for queue: 'weblogic.kernel.Default (self-tuning)'] [ADSL_NO=8800000000][Session=ornek] com.example.filter.LogHeaderFilter: https://example.test/
         // Timestamp (2025-12-29 18:43:16,423) -> \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d{3}
         [GeneratedRegex(@"^(?<Timestamp>\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d{3})\s+(?<Level>[A-Z]+)\s+\[(?<Thread>[^\]]*)\]\s+(?<Identifiers>(?:\[[^\]]+\])*)\s*(?<Logger>[^:]+):\s*(?<Message>.*)$", RegexOptions.Compiled)]
         private static partial Regex WebLogicLogRegex();

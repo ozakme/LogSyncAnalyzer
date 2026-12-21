@@ -7,8 +7,8 @@
         <h2>Dışa aktar</h2>
 
         <div class="field-label">Kapsam</div>
-        <label class="radio"><input type="radio" name="scope" checked="@(_scope == 0)" @onchange="() => _scope = 0" /> Gösterilen işlemler (@Display.Count(Ui.Result.Rows.Count))</label>
-        <label class="radio"><input type="radio" name="scope" checked="@(_scope == 1)" disabled="@(Ui.Selected is null)" @onchange="() => _scope = 1" /> Sadece seçili işlem</label>
+        <label class="radio"><input type="radio" name="scope" checked="@(_scope == 0)" @onchange="() => _scope = 0" /> Gösterilen kayıtlar, request/response aynı satırda (@Display.Count(ShownCount))</label>
+        <label class="radio"><input type="radio" name="scope" checked="@(_scope == 1)" disabled="@(Ui.Selected is null)" @onchange="() => _scope = 1" /> @(Ui.PartnerShown ? "Sadece açık çift" : "Sadece seçili kayıt")</label>
         <label class="radio"><input type="radio" name="scope" checked="@(_scope == 2)" @onchange="() => _scope = 2" /> Tüm işlemler (@Display.Count(Session.Exchanges.Count))</label>
 
         <div class="field-label">Biçim</div>
@@ -39,12 +39,14 @@
     private bool _bodies = true;
     private bool _busy;
 
-    private int Count => _scope switch { 0 => Ui.Result.Rows.Count, 1 => Ui.Selected is null ? 0 : 1, _ => Session.Exchanges.Count };
+    private int Count => _scope switch { 0 => ShownCount, 1 => Ui.Selected is null ? 0 : 1, _ => Session.Exchanges.Count };
+
+    private int ShownCount => Ui.Result.CompletePairs + Ui.Result.Rows.Count(r => !r.Exchange.IsComplete);
 
     private IReadOnlyList<LogExchange> Items() => _scope switch
     {
-        0 => Ui.Result.Rows.Select(r => r.Exchange).ToList(),
-        1 => Ui.Selected is { } s ? [s.Exchange] : [],
+        0 => Ui.Result.Rows.Select(r => r.Exchange).DistinctBy(x => x.Primary.Id).ToList(),
+        1 => Ui.Selected is { } s ? [Ui.PartnerShown ? s.Exchange : Display.Single(s.Entry)] : [],
         _ => Session.Exchanges,
     };
 

@@ -1,0 +1,95 @@
+@inherits StateComponent
+@inject IJSRuntime JS
+
+<div class="table" role="grid" aria-rowcount="@Rows.Count">
+    <div class="thead" role="row">
+        <div class="c-cmp" title="Karşılaştırma için işaretle">⇄</div>
+        <div class="c-time">Zaman</div>
+        <div class="c-pair">Yön</div>
+        <div class="c-title">İşlem</div>
+        <div class="c-status">Durum</div>
+        @if (ShowFile)
+        {
+            <div class="c-file">Dosya</div>
+        }
+        <div class="c-match">Eşl.</div>
+    </div>
+    <div class="tbody" @ref="_body">
+        @if (Rows.Count == 0)
+        {
+            <div class="no-rows">@(Ui.IsSearching ? "Aranıyor…" : Session.IsLoading ? "Yükleniyor…" : "Filtrelere uyan kayıt yok.")</div>
+        }
+        else
+        {
+            <Virtualize TItem="EntryRow" Items="RowsCollection" ItemSize="RowHeight" OverscanCount="20" Context="row">
+                @{
+                    var e = row.Entry;
+                    var selected = Ui.Selected?.Entry.Id == e.Id;
+                    var (dirCss, dirText) = Display.Direction(e);
+                }
+                <div class="tr @Display.LevelClass(e.Level) @(selected ? "sel" : "") @(row.IsMatch && !row.IsPartner ? "hit" : "")"
+                     id="@(selected ? "row-selected" : null)" role="row" @onclick="() => Ui.Select(row)">
+                    <div class="c-cmp" @onclick:stopPropagation="true">
+                        <input type="checkbox" checked="@Ui.CompareSelection.Contains(e.Id)" @onchange="() => Ui.ToggleCompare(e)"
+                               title="Karşılaştırmaya ekle" />
+                    </div>
+                    <div class="c-time" title="@Display.DateTime(e.Timestamp)">@Display.Time(e.Timestamp)</div>
+                    <div class="c-pair"><span class="pair @dirCss">@dirText</span></div>
+                    <div class="c-title" title="@e.Summary">
+                        <span class="title-main">@Display.Title(Display.Single(e))</span>
+                        <span class="title-sub">@e.Summary</span>
+                    </div>
+                    <div class="c-status">
+                        @if (e.StatusCode is { } st)
+                        {
+                            <span class="status @StatusClass(st)">@st</span>
+                        }
+                        else
+                        {
+                            <span class="lvl">@Display.LevelText(e.Level)</span>
+                        }
+                    </div>
+                    @if (ShowFile)
+                    {
+                        <div class="c-file" title="@e.SourcePath">@e.SourceFileName</div>
+                    }
+                    <div class="c-match">
+                        @if (row.IsPartner)
+                        {
+                            <span class="match partner" title="@($"Aranan değer eşinde geçiyor: {string.Join(", ", row.MatchedKeywords)}")">eşi</span>
+                        }
+                        else if (row.IsMatch)
+                        {
+                            <span class="match m@(Math.Min(3, row.MatchedKeywords.Count))" title="@string.Join(", ", row.MatchedKeywords)">@row.MatchedKeywords.Count</span>
+                        }
+                    </div>
+                </div>
+            </Virtualize>
+        }
+    </div>
+</div>
+
+@code {
+    private const int RowHeight = 34;
+    private ElementReference _body;
+
+    [Parameter, EditorRequired] public IReadOnlyList<EntryRow> Rows { get; set; } = [];
+    [Parameter] public bool ShowFile { get; set; } = true;
+
+    private ICollection<EntryRow> RowsCollection => Rows as ICollection<EntryRow> ?? Rows.ToList();
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (Ui.ScrollTarget is not { } id) return;
+        for (var i = 0; i < Rows.Count; i++)
+        {
+            if (Rows[i].Entry.Id != id) continue;
+            Ui.ScrollTarget = null;
+            await JS.InvokeVoidAsync("logsync.scrollToRow", _body, i, RowHeight);
+            return;
+        }
+    }
+
+    private static string StatusClass(string status) =>
+        int.TryParse(status, out var c) ? c >= 500 ? "s5" : c >= 400 ? "s4" : c >= 300 ? "s3" : "s2" : "sx";
+}

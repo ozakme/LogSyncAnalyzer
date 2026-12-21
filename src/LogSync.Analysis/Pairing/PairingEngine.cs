@@ -16,12 +16,19 @@ public sealed class PairingEngine : IPairingEngine
 
     public PairingEngine(PairingOptions options) => _options = options;
 
-    public IReadOnlyList<LogExchange> Pair(IEnumerable<LogEntry> entries, CancellationToken cancellationToken = default)
+    private static readonly IReadOnlyDictionary<long, long> NoLinks = new Dictionary<long, long>();
+
+    public IReadOnlyList<LogExchange> Pair(IEnumerable<LogEntry> entries, CancellationToken cancellationToken = default) =>
+        Pair(entries, NoLinks, cancellationToken);
+
+    public IReadOnlyList<LogExchange> Pair(IEnumerable<LogEntry> entries, IReadOnlyDictionary<long, long> manualLinks,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(entries);
         var state = new PairingState(entries.ToArray(), cancellationToken);
 
         state.Order();
+        PairManually(state, manualLinks);
         PairBySameRecord(state);
         PairByMessageId(state);
         PairByThreadAndOperation(state);
@@ -31,6 +38,23 @@ public sealed class PairingEngine : IPairingEngine
         return state.BuildResult();
     }
 
+    private static void PairManually(PairingState s, IReadOnlyDictionary<long, long> links)
+    {
+        if (links.Count == 0) return;
+        var wanted = links.Keys.Concat(links.Values).ToHashSet();
+        var index = new Dictionary<long, int>();
+        for (int i = 0; i < s.Items.Length; i++)
+            if (wanted.Contains(s.Items[i].Id)) index[s.Items[i].Id] = i;
+
+        foreach (var (requestId, responseId) in links)
+        {
+            if (!index.TryGetValue(requestId, out int req) || !index.TryGetValue(responseId, out int resp)) continue;
+            if (s.IsPaired(req) || s.IsPaired(resp)) continue;
+            if (s.Items[req].Direction != LogDirection.Request || s.Items[resp].Direction != LogDirection.Response) continue;
+            s.Link(req, resp, PairingMethod.Manual);
+        }
+    }
+
     /// <summary>Kural 1: aynı RecordKey'i taşıyan request ve response (DB export satırı, Charles bloğu).</summary>
     private static void PairBySameRecord(PairingState s)
     {
@@ -38,7 +62,7 @@ public sealed class PairingEngine : IPairingEngine
         foreach (int i in s.Sorted)
         {
             var e = s.Items[i];
-            if (e.Direction == LogDirection.None || string.IsNullOrEmpty(e.RecordKey)) continue;
+            if (s.IsPaired(i) || e.Direction == LogDirection.None || string.IsNullOrEmpty(e.RecordKey)) continue;
             if (!groups.TryGetValue(e.RecordKey, out var g))
                 groups[e.RecordKey] = g = ([], []);
             (e.Direction == LogDirection.Request ? g.Requests : g.Responses).Add(i);

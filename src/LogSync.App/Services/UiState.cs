@@ -1,3 +1,4 @@
+using LogSync.Analysis.Pairing;
 using LogSync.Analysis.Search;
 using LogSync.Core.Models;
 
@@ -42,10 +43,20 @@ public sealed class UiState : IDisposable
 
     // ── Görünüm ──
     public ViewMode ViewMode { get; set; } = ViewMode.Timeline;
-    public SearchResult Result { get; private set; } = SearchResult.Empty;
+    public EntrySearchResult Result { get; private set; } = EntrySearchResult.Empty;
     public bool IsSearching { get; private set; }
     public TimeSpan LastSearchTime { get; private set; }
-    public SearchRow? Selected { get; private set; }
+    public EntryRow? Selected { get; private set; }
+
+    /// <summary>Kullanıcı "bul" dedi: detayda seçili kaydın eşi de gösterilir.</summary>
+    public bool PartnerShown { get; private set; }
+
+    /// <summary>Kesin eş yoksa ya da "diğer adaylar" istendiyse dolu; aday listesi kapalıyken null.</summary>
+    public IReadOnlyList<PairCandidate>? Candidates { get; private set; }
+
+    /// <summary>Tablonun görünür alana kaydıracağı kayıt; tablo kaydırınca sıfırlar.</summary>
+    public long? ScrollTarget { get; set; }
+
     public HashSet<long> CompareSelection { get; } = new();
     public string? Toast { get; private set; }
 
@@ -111,9 +122,82 @@ public sealed class UiState : IDisposable
         Refresh();
     }
 
-    public void Select(SearchRow? row)
+    public void Select(EntryRow? row)
     {
         Selected = row;
+        PartnerShown = false;
+        Candidates = null;
+        Changed?.Invoke();
+    }
+
+    /// <summary>Seçili kaydın eşine gider ve ikisini birlikte gösterir; eşi yoksa adayları listeler.</summary>
+    public async Task FindPartnerAsync()
+    {
+        if (Selected is not { } row) return;
+        if (row.Partner is not { } partner)
+        {
+            await ShowCandidatesAsync();
+            return;
+        }
+
+        PartnerShown = true;
+        Candidates = null;
+        if (Result.Rows.FirstOrDefault(r => r.Entry.Id == partner.Id) is { } partnerRow)
+        {
+            Selected = partnerRow;
+            ScrollTarget = partner.Id;
+        }
+        else
+        {
+            ShowToast("Eşi filtreler yüzünden listede yok; detayda gösteriliyor.");
+        }
+        Changed?.Invoke();
+    }
+
+    public void HidePartner()
+    {
+        PartnerShown = false;
+        Candidates = null;
+        Changed?.Invoke();
+    }
+
+    public async Task ShowCandidatesAsync()
+    {
+        if (Selected is not { } row) return;
+        var found = await _session.FindCandidatesAsync(row.Entry);
+        if (Selected?.Entry.Id != row.Entry.Id) return; // bu arada başka satır seçildi
+        PartnerShown = false;
+        Candidates = found;
+        Changed?.Invoke();
+    }
+
+    public async Task LinkCandidateAsync(PairCandidate candidate)
+    {
+        if (Selected is not { } row) return;
+        var (request, response) = row.Entry.Direction == LogDirection.Request ? (row.Entry, candidate.Entry) : (candidate.Entry, row.Entry);
+        await _session.LinkAsync(request, response);
+        RefreshSelectedExchange(row.Entry.Id);
+    }
+
+    public async Task UnlinkAsync()
+    {
+        if (Selected is not { Exchange: { Method: PairingMethod.Manual, Request: { } request, Response: { } response } } row) return;
+        // Yalnız eşi sayesinde listelenen satır bağ kalkınca listeden düşer; asıl eşleşen tarafta kal.
+        if (row.IsPartner && Result.Rows.FirstOrDefault(r => r.Entry.Id == row.Partner!.Id) is { } other)
+            Selected = row = other;
+        await _session.UnlinkAsync(request, response);
+        RefreshSelectedExchange(row.Entry.Id);
+    }
+
+    /// <summary>Eşleştirme değişti; arama sonucu yenilenmeden detayı güncel çifte geçirir.</summary>
+    private void RefreshSelectedExchange(long entryId)
+    {
+        if (Selected is { } row && row.Entry.Id == entryId && _session.FindExchange(entryId) is { } exchange)
+        {
+            Selected = row with { Exchange = exchange };
+            PartnerShown = exchange.IsComplete;
+            Candidates = null;
+        }
         Changed?.Invoke();
     }
 
@@ -152,6 +236,7 @@ public sealed class UiState : IDisposable
 
     private void OnSessionChanged()
     {
+        Candidates = null; // aday listesi eski kayıtlara ait olabilir
         _debounce.Change(50, Timeout.Infinite);
         Changed?.Invoke();
     }
@@ -192,9 +277,12 @@ public sealed class UiState : IDisposable
             LastSearchTime = sw.Elapsed;
             if (Selected is not null)
             {
-                // Seçimi koru: aynı exchange sonuçta hâlâ varsa onu seç.
-                var id = Selected.Exchange.Primary.Id;
-                Selected = result.Rows.FirstOrDefault(r => r.Exchange.Primary.Id == id);
+                // Seçimi koru: kayıt sonuçta hâlâ varsa onu seç. Çift açıkken filtre dışında kalsa da detay kapanmaz.
+                var old = Selected;
+                Selected = result.Rows.FirstOrDefault(r => r.Entry.Id == old.Entry.Id)
+                    ?? (PartnerShown && _session.FindExchange(old.Entry.Id) is { } ex ? old with { Exchange = ex } : null);
+                if (Selected?.Partner is null) PartnerShown = false;
+                if (Selected is null) Candidates = null;
             }
         }
         catch (Exception ex)

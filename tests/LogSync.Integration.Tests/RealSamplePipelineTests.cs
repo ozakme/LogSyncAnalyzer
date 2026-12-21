@@ -122,6 +122,39 @@ public sealed class RealSamplePipelineTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void Flat_list_has_every_entry_once_and_brings_partner_of_matches()
+    {
+        var dir = FindSampleDir();
+        if (dir is null) return;
+
+        using var temp = new TempDir();
+        var (entries, repo) = Load(dir, temp.Path, "moim-MessageLog.svclog");
+        using (repo)
+        {
+            var index = EntryIndex.Build(new PairingEngine().Pair(entries));
+            var engine = new SearchEngine();
+            var all = engine.SearchEntries(index, repo, new SearchQuery());
+            Assert.Equal(entries.Select(e => e.Id).Order(), all.Rows.Select(r => r.Entry.Id).Order());
+
+            var checkedRows = 0;
+            foreach (var id in entries.SelectMany(e => e.Identifiers.Where(kv => kv.Key is IdentifierKeys.Tckn or IdentifierKeys.Gsm).SelectMany(kv => kv.Value)).Distinct())
+            {
+                var rows = engine.SearchEntries(index, repo, new SearchQuery { Keywords = [id] }).Rows;
+                var shown = rows.Select(r => r.Entry.Id).ToHashSet();
+                foreach (var row in rows.Where(r => r.Partner is not null))
+                {
+                    Assert.Contains(row.Partner!.Id, shown);
+                    checkedRows++;
+                }
+            }
+            var unpaired = index.Items.Where(i => i.Entry.Direction != LogDirection.None && !i.Exchange.IsComplete).ToList();
+            var withCandidates = unpaired.Count(i => PairCandidateFinder.Find(index, i.Entry).Count > 0);
+            output.WriteLine($"Eşi gelen satır: {checkedRows}; eşsiz kayıt: {unpaired.Count}, adayı olan: {withCandidates}");
+            Assert.True(checkedRows > 0);
+        }
+    }
+
+    [Fact]
     public void Body_search_through_sqlite_matches_in_memory_scan()
     {
         var dir = FindSampleDir();

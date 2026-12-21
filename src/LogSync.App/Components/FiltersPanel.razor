@@ -31,9 +31,9 @@
             <input type="checkbox" checked="@Ui.OnlyMatches" @onchange="e => { Ui.OnlyMatches = (bool)e.Value!; Ui.Refresh(); }" />
             <span>Sadece eşleşenler</span>
         </label>
-        <label class="switch" title="Açıkken bir tarafı eşleşen request/response çifti iki tarafıyla birlikte gelir">
+        <label class="switch" title="Açıkken aranan değer yalnız request'te ya da response'ta geçse de karşı kayıt &quot;eşi&quot; etiketiyle listelenir">
             <input type="checkbox" checked="@Ui.PairAware" @onchange="e => Ui.SetPairAware((bool)e.Value!)" />
-            <span>Çifti birlikte getir</span>
+            <span>Eşini de getir</span>
         </label>
     </div>
 

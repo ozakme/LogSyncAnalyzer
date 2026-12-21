@@ -8,7 +8,8 @@ public enum PairingMethod
     MessageIdRelatesTo, // SOAP/WS-Addressing başlıkları
     ThreadAndOperation, // svclog: ThreadID + X / XResponse + sıra
     UrlOrder,           // OkHttp: aynı URL, sıra
-    BlockOrder          // API test formatı: ardışık bloklar
+    BlockOrder,         // API test formatı: ardışık bloklar
+    Manual              // Kullanıcı aday listesinden seçti
 }
 
 /// <summary>Bir istek ve (varsa) cevabı. Tek taraflı kayıtlar da exchange olarak temsil edilir.</summary>
@@ -29,4 +30,8 @@ public sealed record LogExchange
             : null;
 
     public bool IsComplete => Request is not null && Response is not null;
+
+    /// <summary>Verilen kaydın karşı tarafı; eşi yoksa null.</summary>
+    public LogEntry? PartnerOf(LogEntry entry) =>
+        !IsComplete ? null : Request!.Id == entry.Id ? Response : Request;
 }

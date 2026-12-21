@@ -15,6 +15,14 @@ public interface ISearchEngine
     SearchResult Search(IReadOnlyList<LogExchange> exchanges, ILogRepository? repository, SearchQuery query,
         CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Düz liste araması: her kayıt ayrı satırdır. Seviye/yön/dosya/zaman filtreleri satırın kendisine uygulanır.
+    /// <see cref="SearchQuery.PairAware"/> açıksa eşi eşleşen kayıt da <see cref="EntryRow.IsPartner"/> olarak gelir
+    /// ve hariç tutma iki tarafa birden bakar.
+    /// </summary>
+    EntrySearchResult SearchEntries(EntryIndex index, ILogRepository? repository, SearchQuery query,
+        CancellationToken cancellationToken = default);
+
     /// <summary>"İlgilileri bul": iki taraftaki tüm kimlik değerleri (tekrarsız, standart anahtarlar önce).</summary>
     IReadOnlyList<string> FindRelatedKeywords(LogExchange exchange);
 }
@@ -64,6 +72,50 @@ public sealed class SearchEngine : ISearchEngine
 
         cancellationToken.ThrowIfCancellationRequested();
         return BuildResult(rows, passedFilter);
+    }
+
+    public EntrySearchResult SearchEntries(EntryIndex index, ILogRepository? repository, SearchQuery query,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(index);
+        ArgumentNullException.ThrowIfNull(query);
+
+        var ctx = new Context(query, repository, cancellationToken);
+        var items = index.Items;
+        var rows = new EntryRow?[items.Count];
+        Parallel.ForEach(Partitioner.Create(0, Math.Max(1, items.Count)),
+            new ParallelOptions { CancellationToken = cancellationToken, MaxDegreeOfParallelism = items.Count < ParallelThreshold ? 1 : -1 },
+            range =>
+            {
+                for (int i = range.Item1; i < range.Item2 && i < items.Count; i++)
+                {
+                    if ((i & 0xFFF) == 0) cancellationToken.ThrowIfCancellationRequested();
+                    rows[i] = EvaluateEntry(items[i], ctx);
+                }
+            });
+
+        cancellationToken.ThrowIfCancellationRequested();
+        return EntrySearchResult.Create(rows);
+    }
+
+    private static EntryRow? EvaluateEntry(EntryRef item, Context ctx)
+    {
+        var (entry, exchange) = item;
+        if (!ctx.PassesFilters(entry) || ctx.IsExcluded(entry)) return null;
+        var partner = ctx.Query.PairAware ? exchange.PartnerOf(entry) : null;
+        if (partner is not null && ctx.IsExcluded(partner)) return null;
+
+        var own = ctx.Match(entry);
+        var viaPartner = own is null ? ctx.Match(partner) : null;
+        if (ctx.HasKeywords && own is null && viaPartner is null && ctx.Query.OnlyMatches) return null;
+
+        return new EntryRow
+        {
+            Entry = entry,
+            Exchange = exchange,
+            MatchedKeywords = own is not null || viaPartner is not null ? ctx.KeywordSet(own, viaPartner) : SearchRow.EmptyKeywords,
+            IsPartner = viaPartner is not null
+        };
     }
 
     public IReadOnlyList<string> FindRelatedKeywords(LogExchange exchange)

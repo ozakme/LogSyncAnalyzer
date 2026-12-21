@@ -34,6 +34,13 @@
         setTheme: (t) => { root().dataset.theme = t; },
         focus: (id) => { const el = document.getElementById(id); if (el) { el.focus(); el.select && el.select(); } },
         scrollIntoView: (id) => { const el = document.getElementById(id); if (el) el.scrollIntoView({ block: 'nearest' }); },
+        // Sanal listede hedef satır henüz çizilmemiş olabilir; konum sıra numarasından hesaplanır.
+        scrollToRow: (el, index, rowHeight) => {
+            if (!el) return;
+            const top = index * rowHeight;
+            if (top < el.scrollTop || top + rowHeight > el.scrollTop + el.clientHeight)
+                el.scrollTop = Math.max(0, top - el.clientHeight / 2);
+        },
         scrollToFirstMark: (containerId) => {
             const c = document.getElementById(containerId);
             const m = c ? c.querySelector('mark') : null;
