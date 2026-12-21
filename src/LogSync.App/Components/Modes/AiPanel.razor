@@ -1,0 +1,717 @@
+@using System.Text
+@using LogSync.Ai
+@using LogSync.Ai.Masking
+@inherits StateComponent
+@inject DesktopService Desktop
+
+@* Perdesiz yan pencere: [K1] tıklanınca arkadaki liste görünür ve kullanılabilir kalır. *@
+<aside class="ai-sheet" role="dialog" aria-label="Yapay zekâ">
+    <div class="ai-head">
+        <h2>✦ Yapay zekâ</h2>
+        <button class="pill @(_view == View.Search ? "on" : "")" @onclick="() => Show(View.Search)">Doğal dille ara</button>
+        @if (_request is not null)
+        {
+            <button class="pill @(_view is View.Preview or View.Chat ? "on" : "")" @onclick="() => Show(_turns.Count > 0 ? View.Chat : View.Preview)">@TaskName(_request.Task)</button>
+        }
+        <button class="pill @(_view == View.Settings ? "on" : "")" @onclick="() => Show(View.Settings)">Ayarlar</button>
+        <span class="ai-spacer"></span>
+        <button class="btn icon ghost" title="Kapat (konuşma silinir)" aria-label="Kapat" @onclick="Ui.ClosePanel">✕</button>
+    </div>
+
+    @switch (_view)
+    {
+        case View.Settings: @SettingsView break;
+        case View.Preview: @PreviewView break;
+        case View.Chat: @ChatView break;
+        default: @SearchView break;
+    }
+</aside>
+
+@code {
+    private enum View { Search, Settings, Preview, Chat }
+
+    private sealed class Turn(string question, bool isLog)
+    {
+        private readonly StringBuilder _text = new();
+        public string Question { get; } = question;
+        public bool IsLog { get; } = isLog;
+        public bool Thinking { get; set; }
+        public string? Note { get; set; }
+        public string? Error { get; set; }
+        public void Append(string s) { lock (_text) _text.Append(s); }
+        public string Text { get { lock (_text) return _text.ToString(); } }
+    }
+
+    // Alanlar yalnız başvuru türü: modül DLL'i bileşen türü taranırken değil, pencere açılınca yüklensin.
+    private ModuleStore<AiSettings> _store = default!;
+    private LlmClient _client = default!;
+    private AiSettings _form = default!;
+    private AiSettings _saved => _store.Current.Normalized();
+
+    private View _view;
+    private AiRequest? _request;
+    private PreparedPrompt? _prepared;
+    private Masker? _masker;
+    private AiConversation? _chat;
+    private string _chatHost = "";
+    private readonly List<Turn> _turns = [];
+    private CancellationTokenSource? _work;
+    private bool _busy;
+    private string? _error;
+    private string _question = "";
+
+    private string _key = "";
+    private IReadOnlyList<string> _models = [];
+    private string? _formMessage;
+    private bool _formOk;
+
+    private string _sentence = "";
+    private string? _sentSearch;
+    private ProposedFilter? _filter;
+
+    protected override void OnInitialized()
+    {
+        base.OnInitialized();
+        _store = new ModuleStore<AiSettings>("ai");
+        _client = new LlmClient();
+        Ui.Changed += OnRequestMayHaveChanged;
+        ResetForm();
+        _view = IsConfigured ? View.Search : View.Settings;
+        TakeRequest();
+    }
+
+    public override void Dispose()
+    {
+        Ui.Changed -= OnRequestMayHaveChanged;
+        base.Dispose();
+        _work?.Cancel();
+        _client.Dispose();
+    }
+
+    private void OnRequestMayHaveChanged()
+    {
+        if (Ui.Ai is { } r && !ReferenceEquals(r, _request)) _ = InvokeAsync(TakeRequest);
+    }
+
+    private void TakeRequest()
+    {
+        if (Ui.Ai is not { } r || ReferenceEquals(r, _request)) return;
+        _request = r;
+        _turns.Clear();
+        _chat = null;
+        _prepared = null;
+        _question = "";
+        if (IsConfigured) _ = PrepareAsync();
+        else
+        {
+            StopWork();
+            Show(View.Settings);
+        }
+    }
+
+    private void Show(View view)
+    {
+        if (view == View.Settings && _view != View.Settings) ResetForm();
+        _view = view;
+        if (!_busy) _error = null;
+        if (view == View.Preview && _prepared is null && !_busy && IsConfigured) _ = PrepareAsync();
+        StateHasChanged();
+    }
+
+    // ── Ortak iş yürütme ──
+
+    private CancellationTokenSource StartWork()
+    {
+        _work?.Cancel();
+        _work = new CancellationTokenSource();
+        _busy = true;
+        _error = null;
+        return _work;
+    }
+
+    private void StopWork()
+    {
+        _work?.Cancel();
+        _work = null;
+        _busy = false;
+    }
+
+    /// <summary>Daha yeni bir iş başladıysa eskisinin sonucu ekrana dokunmaz.</summary>
+    private bool EndWork(CancellationTokenSource work)
+    {
+        if (!ReferenceEquals(_work, work)) return false;
+        _busy = false;
+        return true;
+    }
+
+    private static string Message(Exception ex)
+    {
+        if (ex is AiException ai) return ai.Message;
+        // İleti log metni taşıyabilir; günlüğe yalnız türü yazılır.
+        AppLog.Error("Yapay zekâ işlemi başarısız: " + ex.GetType().Name);
+        return "Beklenmeyen bir hata oluştu.";
+    }
+
+    private bool IsConfigured => AiEndpoint.TryParse(_saved.BaseUrl, out var e, out _) && _saved.Model.Length > 0
+        && (_saved.Provider != AiProvider.Anthropic || KeyOf(_saved, e) is not null);
+
+    private static string? KeyOf(AiSettings s, AiEndpoint e) => AiSettings.KeyFor(e, SecretProtector.Unprotect(s.EncryptedApiKey));
+
+    private string? SavedKey => AiEndpoint.TryParse(_saved.BaseUrl, out var e, out _) ? KeyOf(_saved, e) : null;
+
+    private string Destination => AiEndpoint.TryParse(_saved.BaseUrl, out var e, out _) ? e.Host : "—";
+
+    private string? InsecureWarning => AiEndpoint.TryParse(_saved.BaseUrl, out var e, out _) ? e.Warning : null;
+
+    private static string TaskName(AiTask task) => task switch
+    {
+        AiTask.ExplainError => "Kaydı yorumla",
+        AiTask.ExplainPair => "Çifti açıkla",
+        AiTask.SummarizeFlow => "Akışı özetle",
+        _ => "Hata kaydı taslağı",
+    };
+
+    // ── Önizleme ──
+
+    private async Task PrepareAsync()
+    {
+        if (_request is not { } request) return;
+        var work = StartWork();
+        _view = View.Preview;
+        _prepared = null;
+        StateHasChanged();
+        var settings = _saved;
+        var masker = new Masker(settings.Masking);
+        try
+        {
+            var task = request.Task switch
+            {
+                AiTask.ExplainError => PromptTask.ExplainError,
+                AiTask.ExplainPair => PromptTask.ExplainPair,
+                AiTask.SummarizeFlow => PromptTask.SummarizeFlow,
+                _ => PromptTask.TicketDraft,
+            };
+            var prepared = await Task.Run(() => PromptBuilder.Build(task, request.Entries, Session.GetBody, masker, settings.MaxInputTokens, work.Token));
+            if (!EndWork(work)) return;
+            _prepared = prepared;
+            _masker = masker;
+        }
+        catch (Exception ex)
+        {
+            if (!EndWork(work)) return;
+            _error = Message(ex);
+        }
+        StateHasChanged();
+    }
+
+    private RenderFragment PreviewView => @<text>
+        <div class="ai-body">
+            @if (_error is not null)
+            {
+                <p class="err">@_error</p>
+            }
+            else if (_prepared is not { } p)
+            {
+                <p class="muted">Kayıtlar maskeleniyor ve metin hazırlanıyor…</p>
+            }
+            else
+            {
+                <p class="small">Henüz hiçbir şey gönderilmedi. Aşağıdaki metin <b>olduğu gibi</b> şu adrese gidecek:</p>
+                <div class="ai-facts">
+                    <div><span>Hedef</span><b>@Destination</b></div>
+                    <div><span>Model</span><b>@_saved.Model</b></div>
+                    <div><span>Boyut</span><b>≈ @Display.Count(p.ApproxTokens) token</b></div>
+                    <div><span>Maskelenen</span><b>@(_masker!.DistinctCount == 0 ? "değer yok" : $"{_masker.DistinctCount} değer ({string.Join(", ", _masker.Summary.Select(s => $"{s.Prefix} {s.Count}"))})")</b></div>
+                </div>
+                @if (!_saved.Masking.AllOn)
+                {
+                    <p class="err small">Maskelemenin bir bölümü ayarlardan kapatılmış: kişisel bilgiler açık gidebilir.</p>
+                }
+                @if (InsecureWarning is { } insecure)
+                {
+                    <p class="warn small">@insecure</p>
+                }
+                @foreach (var o in p.Omissions.Take(6))
+                {
+                    <p class="warn small">@o</p>
+                }
+                @if (p.Omissions.Count > 6)
+                {
+                    <p class="warn small">ve @(p.Omissions.Count - 6) kısaltma daha (metnin sonunda yazılı).</p>
+                }
+                <div class="field-label">Sistem metni</div>
+                <pre class="ai-raw">@p.System</pre>
+                <div class="field-label">Gönderilecek metin</div>
+                <pre class="ai-raw">@p.User</pre>
+            }
+        </div>
+        <div class="ai-foot">
+            <span class="muted small">Maskeleme her şeyi yakalamayabilir; göndermeden önce göz atın.</span>
+            <span class="ai-spacer"></span>
+            <button class="btn ghost" @onclick="Ui.ClosePanel">Vazgeç</button>
+            <button class="btn primary" disabled="@(_prepared is null || _busy)" @onclick="SendAsync">Gönder</button>
+        </div>
+    </text>;
+
+    // ── Konuşma ──
+
+    private Task SendAsync()
+    {
+        if (_prepared is not { } p || _busy) return Task.CompletedTask;
+        _chat = new AiConversation(_client, _saved, SavedKey, p.System);
+        _chatHost = Destination;
+        _turns.Clear();
+        return AskAsync(p.User, isLog: true);
+    }
+
+    private async Task FollowUpAsync()
+    {
+        if (_question.Trim() is not { Length: > 0 } question || _busy || _masker is not { } masker) return;
+        string masked;
+        var work = StartWork();
+        try
+        {
+            masked = await Task.Run(() => masker.Mask(question, work.Token));
+            if (!EndWork(work)) return;
+        }
+        catch (Exception ex)
+        {
+            if (EndWork(work)) _error = Message(ex);
+            return;
+        }
+        _question = "";
+        await AskAsync(masked, isLog: false);
+    }
+
+    private async Task AskAsync(string text, bool isLog)
+    {
+        if (_chat is not { } chat) return;
+        var work = StartWork();
+        var turn = new Turn(text, isLog);
+        _turns.Add(turn);
+        _view = View.Chat;
+        StateHasChanged();
+        try
+        {
+            // Akış arayüz iş parçacığının dışında okunur; ekran saniyede en çok on kez yenilenir.
+            var finish = await Task.Run(async () =>
+            {
+                LlmFinish? last = null;
+                long drawn = 0;
+                await foreach (var chunk in chat.AskAsync(text, work.Token))
+                {
+                    if (chunk.Text.Length > 0) turn.Append(chunk.Text);
+                    turn.Thinking = chunk.Thinking;
+                    last = chunk.Finish ?? last;
+                    if (Environment.TickCount64 - drawn < 100) continue;
+                    drawn = Environment.TickCount64;
+                    _ = InvokeAsync(StateHasChanged);
+                }
+                return last;
+            });
+            turn.Note = finish switch
+            {
+                LlmFinish.MaxTokens => "Yanıt uzunluk sınırına takıldı; ayarlardan yanıt sınırını artırabilir ya da \"devam et\" yazabilirsiniz.",
+                LlmFinish.Refused => "Model bu isteği yanıtlamayı reddetti.",
+                _ => turn.Text.Length == 0 ? "Model boş yanıt verdi." : null,
+            };
+        }
+        catch (OperationCanceledException)
+        {
+            turn.Note = "Durduruldu.";
+        }
+        catch (Exception ex)
+        {
+            turn.Error = Message(ex);
+        }
+        turn.Thinking = false;
+        if (EndWork(work)) StateHasChanged();
+    }
+
+    private Task RetryAsync(Turn turn)
+    {
+        if (_busy) return Task.CompletedTask;
+        _turns.Remove(turn);
+        return AskAsync(turn.Question, turn.IsLog);
+    }
+
+    private string Shown(Turn turn) => _saved.UnmaskAnswer && _masker is not null ? _masker.Unmask(turn.Text) : turn.Text;
+
+    private void ToggleUnmask(ChangeEventArgs e) => _store.Save(_store.Current with { UnmaskAnswer = (bool)e.Value! });
+
+    private async Task CopyAsync(string text)
+    {
+        try
+        {
+            await Desktop.CopyToClipboardAsync(text);
+            Ui.ShowToast("Yanıt kopyalandı.");
+        }
+        catch (Exception)
+        {
+            Ui.ShowToast("Panoya kopyalanamadı; yeniden deneyin.");
+        }
+    }
+
+    private void GoToRecord(int number)
+    {
+        if (_prepared is not { } p || number < 1 || number > p.Records.Count) return;
+        var entry = p.Records[number - 1];
+        // Dosyalar kapatılıp yeniden açıldıysa aynı Id başka bir kayda ait olabilir.
+        var row = Ui.Result.Rows.FirstOrDefault(r => r.Entry.Id == entry.Id);
+        bool same = row is not null && row.Entry.SourcePath == entry.SourcePath && row.Entry.Sequence == entry.Sequence;
+        if (!same || !Ui.GoToEntry(entry.Id)) Ui.ShowToast($"K{number} şu anki listede yok; filtreleri temizleyip yeniden deneyin.");
+    }
+
+    private RenderFragment ChatView => @<text>
+        <div class="ai-body">
+            @foreach (var turn in _turns)
+            {
+                if (turn.IsLog)
+                {
+                    <details class="ai-sent"><summary>Gönderilen metin (@_chatHost)</summary><pre class="ai-raw">@turn.Question</pre></details>
+                }
+                else
+                {
+                    <div class="ai-q">@turn.Question</div>
+                }
+                var text = Shown(turn);
+                if (text.Length > 0)
+                {
+                    <AiMarkdownView Text="@text" RecordCount="@(_prepared?.Records.Count ?? 0)" OnRecord="GoToRecord" />
+                }
+                if (turn.Error is not null)
+                {
+                    <p class="err">@turn.Error <button class="link" disabled="@_busy" @onclick="() => RetryAsync(turn)">Yeniden dene</button></p>
+                }
+                else if (turn.Note is not null)
+                {
+                    <p class="warn small">
+                        @turn.Note
+                        @if (text.Length == 0)
+                        {
+                            <button class="link" disabled="@_busy" @onclick="() => RetryAsync(turn)">Yeniden dene</button>
+                        }
+                    </p>
+                }
+                else if (_busy && ReferenceEquals(turn, _turns[^1]))
+                {
+                    <p class="muted small">@(text.Length > 0 ? "Yazıyor…" : turn.Thinking ? "Model düşünüyor…" : "Yanıt bekleniyor…")</p>
+                }
+                if (text.Length > 0 && !(_busy && ReferenceEquals(turn, _turns[^1])))
+                {
+                    <div class="ai-actions"><button class="btn small" @onclick="() => CopyAsync(text)">Kopyala</button></div>
+                }
+            }
+            @if (_error is not null)
+            {
+                <p class="err">@_error</p>
+            }
+        </div>
+        <div class="ai-foot column">
+            <div class="ai-ask">
+                <input class="ai-input" placeholder="Devam sorusu…" aria-label="Devam sorusu" maxlength="4000" @bind="_question" @bind:event="oninput"
+                       @onkeydown="@(e => e.Key == "Enter" ? FollowUpAsync() : Task.CompletedTask)" />
+                @if (_busy)
+                {
+                    <button class="btn" @onclick="@(() => _work?.Cancel())">Durdur</button>
+                }
+                else
+                {
+                    <button class="btn primary" disabled="@(string.IsNullOrWhiteSpace(_question) || _chat is null || _chat.Messages.Count == 0)" @onclick="FollowUpAsync">Gönder</button>
+                }
+            </div>
+            <div class="ai-line">
+                <label class="switch small"><input type="checkbox" checked="@_saved.UnmaskAnswer" @onchange="ToggleUnmask" /> <span>Maskeli değerleri bu ekranda gerçek haliyle göster ve kopyala</span></label>
+                <span class="ai-spacer"></span>
+                <span class="muted small">Soru da maskelenir. Yanıt yanlış olabilir; konuşma diske yazılmaz.</span>
+            </div>
+        </div>
+    </text>;
+
+    // ── Doğal dille arama ──
+
+    private async Task SuggestFilterAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_sentence) || _busy) return;
+        var work = StartWork();
+        _filter = null;
+        _sentSearch = null;
+        var (settings, key, sentence) = (_saved, SavedKey, _sentence);
+        var exchanges = Session.Exchanges;
+        try
+        {
+            var (sent, filter) = await Task.Run(async () =>
+            {
+                // Filtre, logda yazan saatin tarihine uygulanır; aralık da aynı tarihten hesaplanır.
+                DateOnly? from = null, to = null;
+                foreach (var x in exchanges)
+                    if (x.StartTime is { } t)
+                    {
+                        var day = DateOnly.FromDateTime(t.DateTime);
+                        if (from is null || day < from) from = day;
+                        if (to is null || day > to) to = day;
+                    }
+                var masker = new Masker(settings.Masking);
+                var request = FilterAssistant.BuildRequest(sentence, DateTimeOffset.Now, from, to, masker);
+                var answer = new StringBuilder();
+                await foreach (var chunk in _client.StreamAsync(settings, key, request, work.Token)) answer.Append(chunk.Text);
+                return (request.Messages[0].Text, FilterAssistant.Parse(answer.ToString(), masker));
+            });
+            if (!EndWork(work)) return;
+            (_sentSearch, _filter) = (sent, filter);
+            if (filter is null) _error = "Cümleden bir filtre çıkarılamadı. Daha açık yazmayı deneyin.";
+        }
+        catch (OperationCanceledException)
+        {
+            EndWork(work);
+        }
+        catch (Exception ex)
+        {
+            if (EndWork(work)) _error = Message(ex);
+        }
+    }
+
+    private void ApplyFilter()
+    {
+        if (_filter is not { } f) return;
+        Ui.ApplyFilters(f.Keywords, f.Excludes, f.Levels, f.Directions, f.DateFrom, f.DateTo, f.TimeFrom, f.TimeTo);
+        Ui.ShowToast("Filtre uygulandı.");
+    }
+
+    private static IEnumerable<(string Name, string Value)> Describe(ProposedFilter f)
+    {
+        foreach (var k in f.Keywords) yield return ("Ara", k);
+        foreach (var x in f.Excludes) yield return ("Hariç", x);
+        foreach (var l in f.Levels) yield return ("Seviye", Display.LevelText(l));
+        foreach (var d in f.Directions) yield return ("Yön", d == LogDirection.Request ? "REQ" : "RES");
+        if (f.DateFrom is not null || f.DateTo is not null) yield return ("Tarih", $"{f.DateFrom:dd.MM.yyyy} – {f.DateTo:dd.MM.yyyy}");
+        if (f.TimeFrom is not null || f.TimeTo is not null) yield return ("Saat", $"{f.TimeFrom:HH\\:mm} – {f.TimeTo:HH\\:mm}");
+    }
+
+    private RenderFragment SearchView => @<text>
+        <div class="ai-body">
+            @if (!IsConfigured)
+            {
+                <p>Önce sunucu adresini ve anahtarı girin.</p>
+                <div><button class="btn primary" @onclick="() => Show(View.Settings)">Ayarları aç</button></div>
+            }
+            else
+            {
+                <div class="field-label">Ne arıyorsunuz?</div>
+                <div class="ai-ask">
+                    <input class="ai-input" placeholder="dün öğleden sonraki CreateOrder hataları" aria-label="Arama cümlesi" maxlength="500" @bind="_sentence" @bind:event="oninput"
+                           @onkeydown="@(e => e.Key == "Enter" ? SuggestFilterAsync() : Task.CompletedTask)" />
+                    @if (_busy)
+                    {
+                        <button class="btn" @onclick="@(() => _work?.Cancel())">Durdur</button>
+                    }
+                    else
+                    {
+                        <button class="btn primary" disabled="@string.IsNullOrWhiteSpace(_sentence)" @onclick="SuggestFilterAsync">Filtre öner</button>
+                    }
+                </div>
+                <p class="muted small">Log içeriği gönderilmez. @Destination adresine yalnız bu cümle (kimlik ve numaralar maskeli), bugünün tarihi ve logların tarih aralığı gider.</p>
+                @if (InsecureWarning is { } insecure)
+                {
+                    <p class="warn small">@insecure</p>
+                }
+                @if (_error is not null)
+                {
+                    <p class="err">@_error</p>
+                }
+                @if (_filter is { } f)
+                {
+                    <div class="field-label">Önerilen filtre</div>
+                    <div class="pills">
+                        @foreach (var (name, value) in Describe(f))
+                        {
+                            <span class="chip"><b>@name</b> @value</span>
+                        }
+                    </div>
+                    <div class="ai-actions"><button class="btn primary" @onclick="ApplyFilter">Uygula</button><span class="muted small">Şu anki filtrelerin yerine geçer.</span></div>
+                }
+                @if (_sentSearch is not null)
+                {
+                    <details class="ai-sent"><summary>Gönderilen metin</summary><pre class="ai-raw">@_sentSearch</pre></details>
+                }
+                <p class="muted small">Bir kaydı yorumlatmak için listede sağ tıklayın.</p>
+            }
+        </div>
+    </text>;
+
+    // ── Ayarlar ──
+
+    private void ResetForm()
+    {
+        var s = _saved;
+        _form = s with { Masking = s.Masking with { } };
+        _key = "";
+        _models = [];
+        _formMessage = null;
+    }
+
+    private void SetProvider(AiProvider provider)
+    {
+        if (_form.Provider == provider) return;
+        _form.Provider = provider;
+        _form.BaseUrl = provider == AiProvider.Anthropic ? AiSettings.DefaultAnthropicUrl : "";
+        _form.Model = provider == AiProvider.Anthropic ? AiSettings.DefaultAnthropicModel : "";
+        _models = [];
+        _formMessage = null;
+    }
+
+    private AiEndpoint? FormEndpoint => AiEndpoint.TryParse(_form.BaseUrl, out var e, out _) ? e : null;
+
+    private string? FormKey => _key.Trim().Length > 0 ? _key.Trim() : FormEndpoint is { } e ? KeyOf(_form, e) : null;
+
+    private async Task TryFormAsync(bool list)
+    {
+        if (_busy) return;
+        var work = StartWork();
+        var (settings, key) = (_form.Normalized(), FormKey);
+        _formMessage = "Bağlanılıyor…";
+        _formOk = true;
+        try
+        {
+            if (list)
+            {
+                var models = await Task.Run(() => _client.ListModelsAsync(settings, key, work.Token));
+                if (!EndWork(work)) return;
+                _models = models;
+                _formMessage = models.Count > 0 ? $"{models.Count} model bulundu." : "Sunucu model listesi vermedi; adı elle yazın.";
+            }
+            else
+            {
+                await Task.Run(() => _client.TestAsync(settings, key, work.Token));
+                if (!EndWork(work)) return;
+                _formMessage = "Bağlantı başarılı: sunucu ve model yanıt verdi.";
+            }
+        }
+        catch (Exception ex)
+        {
+            if (!EndWork(work)) return;
+            _formOk = false;
+            _formMessage = ex is OperationCanceledException ? "Durduruldu." : Message(ex);
+        }
+    }
+
+    private void Save()
+    {
+        _formOk = false;
+        if (!AiEndpoint.TryParse(_form.BaseUrl, out var endpoint, out var error)) _formMessage = error;
+        else if (string.IsNullOrWhiteSpace(_form.Model)) _formMessage = "Model adını yazın.";
+        else if (_form.Provider == AiProvider.Anthropic && FormKey is null) _formMessage = "API anahtarını girin.";
+        else
+        {
+            var encrypted = FormKey is { } key ? SecretProtector.Protect(AiSettings.BindKey(endpoint, key)) : null;
+            _store.Save((_form with { EncryptedApiKey = encrypted }).Normalized());
+            ResetForm();
+            Ui.ShowToast("Yapay zekâ ayarları kaydedildi.");
+            if (_request is not null && _turns.Count == 0) _ = PrepareAsync();
+            else Show(_request is null ? View.Search : View.Chat);
+        }
+    }
+
+    private void DeleteKey()
+    {
+        _store.Save(_store.Current with { EncryptedApiKey = null });
+        ResetForm();
+        Ui.ShowToast("Kayıtlı anahtar silindi.");
+    }
+
+    private RenderFragment MaskSwitch(string text, bool value, Action<bool> set) =>
+        @<label class="switch small"><input type="checkbox" checked="@value" @onchange="e => set((bool)e.Value!)" /> <span>@text</span></label>;
+
+    private RenderFragment SettingsView => @<text>
+        <div class="ai-body">
+            <div class="field-label">Sağlayıcı</div>
+            <div class="pills">
+                <button class="pill @(_form.Provider == AiProvider.Anthropic ? "on" : "")" @onclick="() => SetProvider(AiProvider.Anthropic)">Anthropic (Claude)</button>
+                <button class="pill @(_form.Provider == AiProvider.OpenAiCompatible ? "on" : "")" @onclick="() => SetProvider(AiProvider.OpenAiCompatible)">OpenAI uyumlu (bulut ya da kurum içi)</button>
+            </div>
+
+            <div class="field-label">Sunucu adresi</div>
+            <input class="ai-input" spellcheck="false" aria-label="Sunucu adresi" placeholder="https://sunucu/v1" @bind="_form.BaseUrl" @bind:event="oninput" />
+            @if (FormEndpoint?.Warning is { } insecure)
+            {
+                <p class="warn small">@insecure</p>
+            }
+            else if (_form.Provider == AiProvider.OpenAiCompatible)
+            {
+                <p class="muted small">vLLM, Ollama (http://localhost:11434/v1) ve Azure benzeri geçitler çalışır. http yalnız bu bilgisayar ve özel ağ içindir.</p>
+            }
+
+            <div class="field-label">API anahtarı</div>
+            <input class="ai-input" type="password" autocomplete="off" spellcheck="false" aria-label="API anahtarı"
+                   placeholder="@(FormKey is not null && _key.Length == 0 ? "Kayıtlı anahtar kullanılacak" : _form.EncryptedApiKey is not null ? "Adres değişti; anahtarı yeniden girin" : _form.Provider == AiProvider.Anthropic ? "Anahtarı yapıştırın" : "Sunucu istemiyorsa boş bırakın")"
+                   @bind="_key" @bind:event="oninput" />
+            <p class="muted small">
+                Bu Windows kullanıcısına bağlı şifrelenir ve yalnız bu adrese gönderilir.
+                @if (_store.Current.EncryptedApiKey is not null)
+                {
+                    <button class="link" @onclick="DeleteKey">Kayıtlı anahtarı sil</button>
+                }
+            </p>
+            @if (_form.Provider == AiProvider.OpenAiCompatible)
+            {
+                <div class="pills">
+                    <button class="pill @(_form.AuthHeader == AiAuthHeader.Bearer ? "on" : "")" @onclick="() => _form.AuthHeader = AiAuthHeader.Bearer">Authorization: Bearer</button>
+                    <button class="pill @(_form.AuthHeader == AiAuthHeader.ApiKey ? "on" : "")" @onclick="() => _form.AuthHeader = AiAuthHeader.ApiKey">api-key (Azure)</button>
+                </div>
+            }
+
+            <div class="field-label">Model</div>
+            <div class="ai-ask">
+                <input class="ai-input" spellcheck="false" aria-label="Model" @bind="_form.Model" @bind:event="oninput" />
+                <button class="btn" disabled="@_busy" @onclick="() => TryFormAsync(list: true)">Modelleri getir</button>
+            </div>
+            @if (_models.Count > 0)
+            {
+                <select class="ai-input" aria-label="Model listesi" @onchange="@(e => _form.Model = e.Value as string ?? _form.Model)">
+                    <option value="@_form.Model">Listeden seçin…</option>
+                    @foreach (var m in _models)
+                    {
+                        <option value="@m">@m</option>
+                    }
+                </select>
+            }
+            @if (_form.Provider == AiProvider.Anthropic)
+            {
+                <p class="muted small">Model bir isteği güvenlik gerekçesiyle reddederse Anthropic aynı isteği önerdiği başka bir Claude modeline yönlendirebilir.</p>
+            }
+
+            <div class="ai-numbers">
+                <label><span>Gönderilecek metin sınırı (token)</span><input class="ai-input" type="number" min="1000" max="500000" step="1000" @bind="_form.MaxInputTokens" /></label>
+                <label><span>Yanıt sınırı (token)</span><input class="ai-input" type="number" min="256" max="128000" step="1000" @bind="_form.MaxTokens" /></label>
+                <label><span>Zaman aşımı (sn)</span><input class="ai-input" type="number" min="5" max="900" @bind="_form.TimeoutSeconds" /></label>
+            </div>
+
+            <div class="field-label">Göndermeden önce maskele</div>
+            <div class="ai-masks">
+                @MaskSwitch("TCKN, kart, IBAN, müşteri no", _form.Masking.Identity, v => _form.Masking.Identity = v)
+                @MaskSwitch("GSM, telefon, xDSL", _form.Masking.Phone, v => _form.Masking.Phone = v)
+                @MaskSwitch("Ad, adres, doğum tarihi", _form.Masking.Personal, v => _form.Masking.Personal = v)
+                @MaskSwitch("E-posta", _form.Masking.Email, v => _form.Masking.Email = v)
+                @MaskSwitch("Oturum kimliği", _form.Masking.Session, v => _form.Masking.Session = v)
+                @MaskSwitch("IP adresi", _form.Masking.Ip, v => _form.Masking.Ip = v)
+            </div>
+            @if (_form.Masking.AllOn)
+            {
+                <p class="muted small">Şifreler, anahtarlar ve çerezler her zaman maskelenir.</p>
+            }
+            else
+            {
+                <p class="err small">Kapattığınız bilgiler sunucuya açık gider. Kişisel veriyi kurum dışına göndermek KVKK ve kurum kurallarına aykırı olabilir.</p>
+            }
+        </div>
+        <div class="ai-foot">
+            @if (_formMessage is not null)
+            {
+                <span class="small @(_formOk ? "" : "err")" role="status">@_formMessage</span>
+            }
+            <span class="ai-spacer"></span>
+            <button class="btn" disabled="@_busy" title="Log içermeyen çok küçük bir istek gönderir" @onclick="() => TryFormAsync(list: false)">Bağlantıyı dene</button>
+            <button class="btn primary" @onclick="Save">Kaydet</button>
+        </div>
+    </text>;
+}

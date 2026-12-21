@@ -1,0 +1,87 @@
+@using LogSync.Database
+
+<div class="db-form">
+    <div class="db-grid">
+        <label class="db-field"><span>Bağlantı adı</span><input class="db-input" @bind="Profile.Name" @bind:event="oninput" maxlength="80" placeholder="Test ortamı" /></label>
+        <label class="db-field"><span>Tür</span>
+            <select class="db-input" value="@Profile.Provider.ToString()" @onchange="ChangeProvider">
+                @foreach (var p in Enum.GetValues<DbProvider>())
+                {
+                    <option value="@p.ToString()">@DbDriver.NameOf(p)</option>
+                }
+            </select>
+        </label>
+        <label class="db-field"><span>Sunucu</span><input class="db-input" @bind="Profile.Host" @bind:event="oninput" spellcheck="false" placeholder="@(IsSqlServer ? "sunucu ya da SUNUCU\\ORNEK" : "sunucu")" /></label>
+        <label class="db-field"><span>Port@(IsSqlServer ? " (adlandırılmış örnekte boş)" : "")</span><input class="db-input" type="number" min="1" max="65535" @bind="Profile.Port" /></label>
+        <label class="db-field"><span>@(IsOracle ? "Service name / SID" : "Veritabanı")</span><input class="db-input" @bind="Profile.Database" @bind:event="oninput" spellcheck="false" /></label>
+        @if (IsOracle)
+        {
+            <label class="db-field"><span>Oracle adres türü</span>
+                <select class="db-input" value="@(Profile.OracleSid ? "sid" : "service")" @onchange="@(e => Profile.OracleSid = e.Value?.ToString() == "sid")">
+                    <option value="service">Service name</option>
+                    <option value="sid">SID</option>
+                </select>
+            </label>
+        }
+        else if (IsSqlServer)
+        {
+            <label class="switch db-inline"><input type="checkbox" @bind="Profile.WindowsLogin" /> <span>Windows oturumumla bağlan</span></label>
+        }
+        else
+        {
+            <span></span>
+        }
+        @if (!Profile.UsesWindowsLogin)
+        {
+            <label class="db-field"><span>Kullanıcı (yalnız SELECT yetkili)</span><input class="db-input" @bind="Profile.User" @bind:event="oninput" autocomplete="off" spellcheck="false" /></label>
+            <label class="db-field"><span>Şifre@(Profile.EncryptedPassword is not null ? " (kayıtlı; değiştirmek için yazın)" : "")</span><input class="db-input" type="password" autocomplete="new-password" value="@Password" @oninput="e => PasswordChanged.InvokeAsync(e.Value?.ToString() ?? string.Empty)" /></label>
+        }
+    </div>
+
+    <div class="toggles">
+        @if (!Profile.UsesWindowsLogin)
+        {
+            <label class="switch"><input type="checkbox" @bind="Profile.RememberPassword" /> <span>Şifreyi sakla (yalnız bu Windows kullanıcısı çözebilir). Kapalıysa her seferinde sorulur.</span></label>
+        }
+        <label class="switch"><input type="checkbox" @bind="Profile.UseTls" /> <span>@(IsOracle ? "Şifreli bağlantı (TCPS; ayrı port gerekir)" : "Şifreli bağlantı (TLS)")</span></label>
+        @if (Profile.UseTls && !IsOracle)
+        {
+            <label class="switch"><input type="checkbox" @bind="Profile.TrustServerCertificate" /> <span>Sunucu sertifikasını doğrulama</span></label>
+        }
+    </div>
+    @if (!Profile.UseTls)
+    {
+        <p class="warn small">Okunan veriler ağda şifrelenmeden taşınır.</p>
+    }
+    else if (Profile.TrustServerCertificate && !IsOracle)
+    {
+        <p class="warn small">Sunucunun kimliği denetlenmez; araya giren biri verileri okuyabilir. Yalnız kendinden imzalı sertifika kullanan, bildiğiniz sunucuda açın.</p>
+    }
+    <div class="db-grid">
+        <label class="db-field"><span>Sorgu zaman aşımı (sn)</span><input class="db-input" type="number" min="5" max="3600" value="@Profile.CommandTimeoutSeconds" @onchange="ChangeTimeout" /></label>
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public DbConnectionProfile Profile { get; set; } = default!;
+    [Parameter] public string Password { get; set; } = string.Empty;
+    [Parameter] public EventCallback<string> PasswordChanged { get; set; }
+
+    private bool IsOracle => Profile.Provider == DbProvider.Oracle;
+    private bool IsSqlServer => Profile.Provider == DbProvider.SqlServer;
+
+    private void ChangeProvider(ChangeEventArgs e)
+    {
+        if (!Enum.TryParse<DbProvider>(e.Value?.ToString(), out var provider) || provider == Profile.Provider) return;
+        if (Profile.Port is null || Profile.Port == DbConnectionProfile.DefaultPort(Profile.Provider))
+            Profile.Port = DbConnectionProfile.DefaultPort(provider);
+        Profile.Provider = provider;
+        Profile.UseTls = DbConnectionProfile.DefaultTls(provider);
+        Profile.TrustServerCertificate = false;
+    }
+
+    private void ChangeTimeout(ChangeEventArgs e)
+    {
+        if (int.TryParse(e.Value?.ToString(), out var seconds)) Profile.CommandTimeoutSeconds = Math.Clamp(seconds, 5, 3600);
+    }
+}

@@ -3,8 +3,22 @@ using System.Text.Json;
 
 namespace LogSync.App.Services;
 
+/// <summary>İsteğe bağlı modlar. Hepsi kapalı başlar; kapalı modun kodu yüklenmez, menüsü görünmez.</summary>
+public sealed record ModeSettings
+{
+    /// <summary>Veritabanından salt okunur log çekme (ağ kullanır).</summary>
+    public bool Database { get; init; }
+    /// <summary>Seçilen kayıtları yapay zekâya yorumlatma (ağ kullanır).</summary>
+    public bool Ai { get; init; }
+    /// <summary>Hata gruplama ve yavaş çağrılar (yerel, ağ kullanmaz).</summary>
+    public bool Insights { get; init; }
+
+    public bool UsesNetwork => Database || Ai;
+}
+
 public sealed record AppSettings
 {
+    public ModeSettings Modes { get; init; } = new();
     public string Theme { get; init; } = "dark";
     /// <summary>Detay panelinin yeri: right | bottom.</summary>
     public string DetailPosition { get; init; } = "right";

@@ -22,6 +22,21 @@
         <button class="seg-btn @(Ui.ViewMode == ViewMode.ByFile ? "on" : "")" @onclick="() => SetView(ViewMode.ByFile)" title="Seçili dosyaları yan yana göster (en çok 4)">Dosya bazlı</button>
     </div>
 
+    <div class="tb-group">
+        @if (Settings.Current.Modes.Database)
+        {
+            <button class="btn ghost" @onclick="() => Ui.OpenPanel(ModePanel.Database)" title="Veritabanından salt okunur log getir">🗄 Veritabanı</button>
+        }
+        @if (Settings.Current.Modes.Insights)
+        {
+            <button class="btn ghost" @onclick="() => Ui.OpenPanel(ModePanel.Insights)" disabled="@(Session.Files.Count == 0)" title="Hata grupları ve yavaş çağrılar">Analiz</button>
+        }
+        @if (Settings.Current.Modes.Ai)
+        {
+            <button class="btn ghost" @onclick="() => Ui.OpenPanel(ModePanel.Ai)" title="Doğal dille ara, yapay zekâ ayarları">✦ Yapay zekâ</button>
+        }
+    </div>
+
     <div class="tb-spacer"></div>
 
     <div class="tb-group">
@@ -30,6 +45,7 @@
             ⇄ Karşılaştır @(Ui.CompareSelection.Count > 0 ? $"({Ui.CompareSelection.Count}/2)" : "")
         </button>
         <button class="btn ghost" @onclick="OnExport" disabled="@(Ui.Result.Rows.Count == 0)" title="Dışa aktar (Ctrl+E)">⇩ Dışa aktar</button>
+        <button class="btn ghost" @onclick="() => Ui.OpenPanel(ModePanel.Modes)" title="Ek özellikleri aç/kapat">⚙ Modlar</button>
         <button class="btn icon" @onclick="ToggleDetail" title="Detay panelini sağa/alta al">@(Settings.Current.DetailPosition == "bottom" ? "◧" : "⬓")</button>
         <button class="btn icon" @onclick="ToggleTheme" title="Açık/koyu tema">@(Settings.Current.Theme == "light" ? "☾" : "☀")</button>
     </div>

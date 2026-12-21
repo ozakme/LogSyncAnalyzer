@@ -1,3 +1,4 @@
+@inject SettingsService Settings
 <div class="empty">
     <div class="empty-card" @onclick="OnOpen">
         <div class="empty-icon">⇪</div>
@@ -8,7 +9,7 @@
     <ul class="empty-tips">
         <li><b>Request/response çiftleri</b> otomatik eşleştirilir; aranan kimlik tek tarafta olsa da çift birlikte gelir.</li>
         <li>Birden çok anahtar kelime <b>VEYA</b> ile aranır; çıkarılacak kelimeler ayrıca girilir.</li>
-        <li>Veriler yalnızca bu bilgisayarda işlenir; uygulama ağa bağlanmaz.</li>
+        <li>Veriler yalnızca bu bilgisayarda işlenir; @(Settings.Current.Modes.UsesNetwork ? "yalnız açtığınız modlar ağ kullanır." : "uygulama ağa bağlanmaz.")</li>
     </ul>
 </div>
 

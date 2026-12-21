@@ -1,0 +1,168 @@
+@using System.Text
+@using LogSync.Analysis.Insights
+@inject LogSession Session
+@inject DesktopService Desktop
+@inject UiState Ui
+
+@{
+    var s = Group.Signature;
+    var current = _entries.Count > 0 ? _entries[Index] : null;
+}
+<section class="ins-detail" aria-label="Seçili hata grubu">
+    <div class="ins-detail-head">
+        <b title="@Group.Title">@Group.Title</b>
+        <span class="ins-nav">
+            <button class="btn icon small" @onclick="() => MoveAsync(-1)" disabled="@(_entries.Count < 2)" title="Önceki tekrar" aria-label="Önceki tekrar">‹</button>
+            <span aria-live="polite">@Display.Count(_entries.Count == 0 ? 0 : Index + 1) / @Display.Count(_entries.Count)</span>
+            <button class="btn icon small" @onclick="() => MoveAsync(1)" disabled="@(_entries.Count < 2)" title="Sonraki tekrar" aria-label="Sonraki tekrar">›</button>
+        </span>
+        <button class="btn small" @onclick="() => OnGoTo.InvokeAsync(current!.Id)" disabled="@(current is null)">Listede göster</button>
+        <button class="btn small" @onclick="CopyAsync">Özeti kopyala</button>
+        @if (AiEnabled)
+        {
+            <button class="btn small" @onclick="AskAi" disabled="@(current is null)" title="En çok 3 örnek; göndermeden önce önizleme gösterilir">✦ Yorumla</button>
+        }
+        <button class="btn icon small" @onclick="OnClose" aria-label="Grup ayrıntısını kapat">✕</button>
+    </div>
+    <div class="ins-facts">
+        @foreach (var (label, value) in Facts(s))
+        {
+            <span title="@value"><em>@label</em> @value</span>
+        }
+    </div>
+    <div class="ins-detail-body">
+        <div class="ins-occ" role="list" aria-label="Tekrarlar">
+            <Virtualize Items="_occurrences" ItemSize="26" Context="o">
+                <div role="listitem">
+                    <button class="@(o.Index == Index ? "on" : "")" aria-current="@(o.Index == Index ? "true" : null)" @onclick="() => SelectAsync(o.Index)" title="@o.Entry.SourceFileName">
+                        <span>@Time(o.Entry.Timestamp)</span>
+                        <span class="muted">@o.Entry.ThreadId</span>
+                        <span class="muted">@o.Entry.SourceFileName</span>
+                    </button>
+                </div>
+            </Virtualize>
+        </div>
+        <pre class="ins-body" tabindex="0" aria-label="Kayıt metni">@_preview</pre>
+    </div>
+</section>
+
+@code {
+    private const int PreviewChars = 6_000;
+
+    [Parameter, EditorRequired] public ErrorGroup Group { get; set; } = default!;
+    [Parameter] public int Position { get; set; }
+    [Parameter] public EventCallback<int> PositionChanged { get; set; }
+    [Parameter] public EventCallback<long> OnGoTo { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+    [Parameter] public bool AiEnabled { get; set; }
+
+    private sealed record Occurrence(int Index, LogEntry Entry);
+
+    private ErrorGroup? _loaded;
+    private List<LogEntry> _entries = [];
+    private List<Occurrence> _occurrences = [];
+    private string _preview = string.Empty;
+    private long _previewId;
+
+    private int Index => Math.Clamp(Position, 0, Math.Max(0, _entries.Count - 1));
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (!ReferenceEquals(_loaded, Group))
+        {
+            _loaded = Group;
+            var wanted = Group.EntryIds.ToHashSet();
+            var found = new Dictionary<long, LogEntry>(wanted.Count);
+            foreach (var ex in Session.Exchanges)
+            {
+                if (ex.Request is { } req && wanted.Contains(req.Id)) found[req.Id] = req;
+                if (ex.Response is { } resp && wanted.Contains(resp.Id)) found[resp.Id] = resp;
+            }
+            _entries = Group.EntryIds.Where(found.ContainsKey).Select(id => found[id]).ToList();
+            _occurrences = _entries.Select((e, i) => new Occurrence(i, e)).ToList();
+        }
+        await LoadPreviewAsync();
+    }
+
+    private async Task LoadPreviewAsync()
+    {
+        if (_entries.Count == 0)
+        {
+            _preview = "Bu kayıtlar artık yüklü değil.";
+            return;
+        }
+        var entry = _entries[Index];
+        if (_previewId == entry.Id) return;
+        _previewId = entry.Id;
+        string text;
+        try
+        {
+            text = await Task.Run(() =>
+            {
+                var body = Session.GetBody(entry);
+                return body.Length > PreviewChars ? body[..PreviewChars] + "\n… (tamamı için \"Listede göster\")" : body;
+            });
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("Analiz: kayıt metni okunamadı: " + ex.GetType().Name);
+            text = "Kayıt metni okunamadı.";
+        }
+        if (_previewId == entry.Id) _preview = text; // bu arada başka tekrar seçilmiş olabilir
+    }
+
+    private Task MoveAsync(int step) => SelectAsync((Index + step + _entries.Count) % _entries.Count);
+
+    private Task SelectAsync(int index) => PositionChanged.InvokeAsync(index);
+
+    private void AskAi()
+    {
+        // Önce kullanıcının baktığı kayıt; kalan ikisi gruba yayılmış örnekler.
+        var current = _entries[Index];
+        var byId = _entries.ToDictionary(e => e.Id);
+        var samples = Group.Samples(3).Where(byId.ContainsKey).Select(id => byId[id]);
+        Ui.AskAi(AiTask.ExplainError, new[] { current }.Concat(samples).DistinctBy(e => e.Id).Take(3).ToArray());
+    }
+
+    private async Task CopyAsync()
+    {
+        var sb = new StringBuilder(Group.Title).AppendLine();
+        foreach (var (label, value) in Facts(Group.Signature)) sb.Append(label).Append(": ").AppendLine(value);
+        try
+        {
+            await Desktop.CopyToClipboardAsync(sb.ToString());
+            Ui.ShowToast("Grup özeti kopyalandı.");
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("Analiz: özet kopyalanamadı: " + ex.Message);
+            Ui.ShowToast("Kopyalanamadı; pano başka bir uygulamada açık olabilir.");
+        }
+    }
+
+    private IEnumerable<(string Label, string Value)> Facts(ErrorSignature s)
+    {
+        yield return ("Tekrar", Display.Count(Group.Count));
+        if (Group.First is not null)
+        {
+            yield return ("İlk", Time(Group.First));
+            yield return ("Son", Time(Group.Last));
+        }
+        if (s.Source is not null) yield return ("Kaynak", s.Source);
+        if (s.StatusCode is not null) yield return ("Durum", s.StatusCode);
+        if (s.ExceptionType is not null) yield return ("İstisna", s.ExceptionType);
+        if (s.Causes.Length > 0) yield return ("Neden", s.Causes);
+        if (s.ErrorCodes.Length > 0) yield return ("Kod", s.ErrorCodes);
+        if (s.Frame is not null) yield return ("Yer", s.Frame);
+        if (Group.Threads > 0) yield return ("Farklı thread", Display.Count(Group.Threads));
+        if (Group.Sessions > 0) yield return ("Farklı oturum", Display.Count(Group.Sessions));
+        foreach (var (key, count) in Group.Identifiers) yield return ("Farklı " + key, Display.Count(count));
+        if (Group.Operations.Count > 0)
+        {
+            var more = Group.Operations.Count > 5 ? $" ve {Group.Operations.Count - 5} operasyon daha" : "";
+            yield return ("Etkilenen", string.Join(", ", Group.Operations.Take(5).Select(o => $"{o.Name} ({Display.Count(o.Count)})")) + more);
+        }
+    }
+
+    internal static string Time(DateTimeOffset? t) => t is { } x ? x.ToLocalTime().ToString("dd.MM.yyyy HH:mm:ss.fff") : "zaman yok";
+}

@@ -54,6 +54,14 @@
     {
         <CompareDialog OnClose="() => _showCompare = false" />
     }
+    @* Mod kapalıyken bileşen hiç çizilmez; modül DLL'i de yüklenmez. *@
+    @switch (Ui.Panel)
+    {
+        case ModePanel.Modes: <ModesDialog /> break;
+        case ModePanel.Database when Settings.Current.Modes.Database: <DatabaseDialog /> break;
+        case ModePanel.Insights when Settings.Current.Modes.Insights: <InsightsDialog /> break;
+        case ModePanel.Ai when Settings.Current.Modes.Ai: <AiPanel /> break;
+    }
     @if (Ui.Toast is { } toast)
     {
         <div class="toast" role="status">@toast</div>
@@ -125,6 +133,7 @@
             case "clear-filters": Ui.ResetFilters(); break;
             case "escape":
                 if (Ui.Menu is not null) Ui.CloseMenu();
+                else if (Ui.Panel != ModePanel.None) Ui.ClosePanel();
                 else if (_showExport || _showCompare) { _showExport = _showCompare = false; }
                 else Ui.Select(null);
                 break;

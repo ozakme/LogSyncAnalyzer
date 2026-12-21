@@ -1,0 +1,342 @@
+@inherits StateComponent
+@inject SettingsService Settings
+@using System.Globalization
+@using LogSync.Analysis.Insights
+
+<div class="modal-backdrop" @onclick="Ui.ClosePanel">
+    <div class="modal wide" @onclick:stopPropagation="true" role="dialog" aria-modal="true" aria-label="Analiz">
+        <div class="modal-head">
+            <h2>Analiz</h2>
+            <button class="btn icon" @onclick="Ui.ClosePanel" aria-label="Kapat">✕</button>
+        </div>
+
+        <div class="ins-bar">
+            <div class="tb-group seg" role="group" aria-label="Görünüm">
+                <button class="seg-btn @(_s.ShowSlow ? "" : "on")" aria-pressed="@Bool(!_s.ShowSlow)" @onclick="() => ShowTab(false)">Hata grupları@(Data is { } d1 ? $" ({Display.Count(d1.Errors.Groups.Count)})" : "")</button>
+                <button class="seg-btn @(_s.ShowSlow ? "on" : "")" aria-pressed="@Bool(_s.ShowSlow)" @onclick="() => ShowTab(true)">Yavaş çağrılar@(Data is { } d2 ? $" ({Display.Count(d2.Calls.Calls.Count)})" : "")</button>
+            </div>
+            <div class="tb-group seg" role="group" aria-label="Kapsam">
+                <button class="seg-btn @(_s.AllEntries ? "" : "on")" aria-pressed="@Bool(!_s.AllEntries)" @onclick="() => SetScopeAsync(false)" title="Filtrelerden geçen kayıtlar">Listelenen kayıtlar</button>
+                <button class="seg-btn @(_s.AllEntries ? "on" : "")" aria-pressed="@Bool(_s.AllEntries)" @onclick="() => SetScopeAsync(true)" title="Yüklü tüm dosyalar">Tüm kayıtlar</button>
+            </div>
+            <input class="ins-search" type="search" placeholder="Ara…" aria-label="Sonuçlarda ara" value="@_s.Search" @oninput="OnSearch" />
+        </div>
+
+        @if (_hidden is { } hidden)
+        {
+            <div class="ins-note" role="alert">
+                <span>@(FileOff(hidden) ? "Bu kaydın dosyası listede kapalı ya da kayıt filtrelere takılıyor." : "Bu kayıt filtreler yüzünden listede yok.")</span>
+                <button class="btn small" @onclick="() => ResetAndGoAsync(hidden)" disabled="@_resetting">@(_resetting ? "Bekleyin…" : "Filtreleri sıfırla ve göster")</button>
+                <button class="link" @onclick="() => _hidden = null">Vazgeç</button>
+            </div>
+        }
+        @if (!_busy && Data is not null && !_s.Current.IsFor(Source))
+        {
+            <div class="ins-note" role="status">
+                <span>Kayıtlar değişti; sonuç eski listeye ait.</span>
+                <button class="btn small" @onclick="ComputeAsync">Yenile</button>
+            </div>
+        }
+
+        @if (_error is not null)
+        {
+            <p class="err" role="alert">@_error</p>
+        }
+        else if (_busy || Data is null)
+        {
+            <p class="muted" role="status">Hesaplanıyor… %@((int)(_progress * 100))</p>
+        }
+        else if (_s.ShowSlow)
+        {
+            <p class="muted small">@CallSummary(Data.Value.Calls)</p>
+            @if (_calls.Count == 0)
+            {
+                <p class="muted">@(Data.Value.Calls.Calls.Count == 0 ? "Süresi ölçülebilen eşleşmiş çağrı yok." : "Aramaya uyan çağrı yok.")</p>
+            }
+            else
+            {
+                <div class="ins-table ins-calls" role="table" aria-label="Yavaş çağrılar">
+                    <div class="ins-row head" role="row">
+                        @CallHead("name", "Operasyon / adres") @CallHead("count", "Adet") @CallHead("error", "Hata %") @CallHead("avg", "Ort.")
+                        @CallHead("p50", "p50") @CallHead("p95", "p95") @CallHead("max", "En uzun") @CallHead("total", "Toplam")
+                        <div role="columnheader"></div>
+                    </div>
+                    <Virtualize Items="_calls" ItemSize="30" Context="c">
+                        <div class="ins-row" role="row">
+                            <div role="cell" title="@CallName(c)">@CallName(c)</div>
+                            <div role="cell" class="num">@Display.Count(c.Count)</div>
+                            <div role="cell" class="num @(c.Errors > 0 ? "err" : "")" title="@Display.Count(c.Errors) hatalı">@Rate(c.ErrorRate)</div>
+                            <div role="cell" class="num">@Display.Duration(c.Average)</div>
+                            <div role="cell" class="num">@Display.Duration(c.P50)</div>
+                            <div role="cell" class="num">@Display.Duration(c.P95)</div>
+                            <div role="cell" class="num">@Display.Duration(c.Max)</div>
+                            <div role="cell" class="num">@Display.Duration(c.Total)</div>
+                            <div role="cell"><button class="link" @onclick="() => GoTo(c.SlowestRequestId, c.SlowestResponseId)" title="En yavaş çağrıyı listede göster" aria-label="@($"{c.Operation}: en yavaş çağrıyı listede göster")">Listede göster</button></div>
+                        </div>
+                    </Virtualize>
+                </div>
+            }
+        }
+        else
+        {
+            <p class="muted small">@Display.Count(Data.Value.Errors.ErrorCount) hata, @Display.Count(Data.Value.Errors.Groups.Count) grup. Sayılar, kimlikler ve tarihler <b>*</b> ile gösterilir; hatalı istek ve cevabı tek hata sayılır.</p>
+            @if (_groups.Count == 0)
+            {
+                <p class="muted">@(Data.Value.Errors.ErrorCount == 0 ? "Bu kapsamda hata kaydı yok." : "Aramaya uyan grup yok.")</p>
+            }
+            else
+            {
+                <div class="ins-table ins-groups" role="table" aria-label="Hata grupları">
+                    <div class="ins-row head" role="row">
+                        @GroupHead("count", "Adet") @GroupHead("title", "Hata") @GroupHead("source", "Kaynak") @GroupHead("status", "Durum")
+                        @GroupHead("first", "İlk") @GroupHead("last", "Son")
+                        <div role="columnheader">Dağılım</div>
+                    </div>
+                    <Virtualize Items="_groups" ItemSize="30" Context="g">
+                        <div class="ins-row click @(g.Signature == _s.Open ? "on" : "")" role="row" @onclick="() => Toggle(g)">
+                            <div role="cell" class="num">@Display.Count(g.Count)</div>
+                            <div role="cell"><button class="ins-title" aria-expanded="@Bool(g.Signature == _s.Open)" title="@g.Title">@g.Title</button></div>
+                            <div role="cell" title="@g.Signature.Source">@ShortSource(g.Signature.Source)</div>
+                            <div role="cell" title="@g.Signature.StatusCode">@(g.Signature.StatusCode ?? "—")</div>
+                            <div role="cell" title="@Display.DateTime(g.First)">@Short(g.First)</div>
+                            <div role="cell" title="@Display.DateTime(g.Last)">@Short(g.Last)</div>
+                            <div role="cell"><InsightsSparkline Values="g.Histogram" Label="@($"{Display.Count(g.Count)} kaydın zaman dağılımı")" /></div>
+                        </div>
+                    </Virtualize>
+                </div>
+            }
+            @if (_s.Open is { } open && Data.Value.Errors.Groups.FirstOrDefault(g => g.Signature == open) is { } selected)
+            {
+                <InsightsGroupDetail Group="selected" Position="_s.Position" PositionChanged="p => { _s.Position = p; _hidden = null; }"
+                                     OnGoTo="id => GoTo(id)" OnClose="() => _s.Open = null" AiEnabled="Settings.Current.Modes.Ai" />
+            }
+        }
+    </div>
+</div>
+
+@code {
+    private static readonly CultureInfo Tr = CultureInfo.GetCultureInfo("tr-TR");
+
+    private InsightsState _s = default!;
+    private List<ErrorGroup> _groups = [];
+    private List<SlowCall> _calls = [];
+    private CancellationTokenSource _cts = new();
+    private bool _busy, _resetting, _disposed;
+    private double _progress;
+    private string? _error;
+    private long? _hidden;
+
+    private object Source => _s.AllEntries ? Session.Exchanges : Ui.Result;
+
+    private (ErrorGroupResult Errors, SlowCallResult Calls)? Data =>
+        _s.Current is { Errors: { } e, Calls: { } c } ? (e, c) : null;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _s = InsightsState.For(Session);
+        if (_s.Current.IsFor(Source)) RefreshView();
+        else await ComputeAsync();
+    }
+
+    private async Task ComputeAsync()
+    {
+        _cts.Cancel();
+        var cts = _cts = new CancellationTokenSource();
+        var ct = cts.Token;
+        var slot = _s.Current;
+        (_busy, _progress, _error, _hidden) = (true, 0, null, null);
+
+        var source = Source;
+        var exchanges = Session.Exchanges;
+        var rows = _s.AllEntries ? null : Ui.Result.Rows;
+        var progress = new Progress<double>(p =>
+        {
+            if (ct.IsCancellationRequested || p < _progress + .02) return;
+            _progress = p;
+            StateHasChanged();
+        });
+        try
+        {
+            var (errors, calls) = await Task.Run(() =>
+            {
+                var scope = rows is null
+                    ? exchanges
+                    : rows.Select(r => r.Exchange).DistinctBy(x => x.Primary.Id);
+                var entries = rows is null
+                    ? EntryIndex.Build(exchanges).Items
+                    : rows.Select(r => new EntryRef(r.Entry, r.Exchange));
+                return (ErrorGrouper.Group(entries, Session.GetBody, progress: progress, cancellationToken: ct), SlowCalls.Compute(scope, ct));
+            }, ct);
+            if (ct.IsCancellationRequested) return;
+            slot.Set(source, errors, calls);
+            RefreshView();
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        catch (Exception ex)
+        {
+            if (ct.IsCancellationRequested) return;
+            // Hata metni kayıt içeriği taşıyabilir; günlüğe yalnız türü yazılır.
+            AppLog.Error("Analiz hesaplanamadı: " + (ex.InnerException ?? ex).GetType().Name);
+            _error = "Analiz hesaplanamadı. Kayıtlar bu sırada değişmiş olabilir; pencereyi kapatıp yeniden açın.";
+        }
+        finally
+        {
+            if (ReferenceEquals(cts, _cts)) _busy = false;
+        }
+    }
+
+    private void RefreshView()
+    {
+        if (Data is not { } data) return;
+        var q = _s.Search.Trim();
+        bool Hit(params string?[] fields) => q.Length == 0 || fields.Any(f => f is not null &&
+            (f.Contains(q, StringComparison.OrdinalIgnoreCase) || Tr.CompareInfo.IndexOf(f, q, CompareOptions.IgnoreCase) >= 0));
+
+        _groups = Sort(data.Errors.Groups.Where(g =>
+                Hit(g.Title, g.Signature.Message, g.Signature.Source, g.Signature.StatusCode, g.Signature.Frame) || Hit(g.Operations.Select(o => o.Name).ToArray())),
+            _s.GroupSort, _s.GroupSort.Column switch
+            {
+                "title" => g => g.Title,
+                "source" => g => g.Signature.Source ?? "",
+                "status" => g => g.Signature.StatusCode ?? "",
+                "first" => g => g.First ?? DateTimeOffset.MinValue,
+                "last" => g => g.Last ?? DateTimeOffset.MinValue,
+                _ => g => g.Count,
+            });
+        _calls = Sort(data.Calls.Calls.Where(c => Hit(c.Operation, c.Endpoint)),
+            _s.CallSort, _s.CallSort.Column switch
+            {
+                "name" => CallName,
+                "count" => c => c.Count,
+                "error" => c => c.ErrorRate,
+                "avg" => c => c.Average,
+                "p50" => c => c.P50,
+                "max" => c => c.Max,
+                "total" => c => c.Total,
+                _ => c => c.P95,
+            });
+    }
+
+    private static List<T> Sort<T>(IEnumerable<T> items, (string Column, bool Desc) sort, Func<T, IComparable> key) =>
+        (sort.Desc ? items.OrderByDescending(key) : items.OrderBy(key)).ToList();
+
+    private void ShowTab(bool slow) => (_s.ShowSlow, _hidden) = (slow, null);
+
+    private async Task SetScopeAsync(bool all)
+    {
+        if (_s.AllEntries == all) return;
+        _s.AllEntries = all;
+        _hidden = null;
+        if (!_s.Current.IsFor(Source))
+        {
+            await ComputeAsync();
+            return;
+        }
+        _cts.Cancel();
+        (_busy, _error) = (false, null);
+        RefreshView();
+    }
+
+    private void OnSearch(ChangeEventArgs e)
+    {
+        _s.Search = e.Value as string ?? string.Empty;
+        RefreshView();
+    }
+
+    private void Toggle(ErrorGroup g)
+    {
+        _s.Open = g.Signature == _s.Open ? null : g.Signature;
+        _s.Position = 0;
+        _hidden = null;
+    }
+
+    private void GoTo(params long[] ids)
+    {
+        if (ids.Any(Ui.GoToEntry)) Ui.ClosePanel();
+        else _hidden = ids[0];
+    }
+
+    private LoadedFile? FileOf(long id)
+    {
+        var ex = Session.FindExchange(id);
+        var path = (ex?.Request?.Id == id ? ex.Request : ex?.Response)?.SourcePath;
+        return Session.Files.FirstOrDefault(f => string.Equals(f.Path, path, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private bool FileOff(long id) => FileOf(id) is { IsSelected: false };
+
+    private async Task ResetAndGoAsync(long id)
+    {
+        _resetting = true;
+        try
+        {
+            if (FileOf(id) is { IsSelected: false } file) file.IsSelected = true;
+            var old = Ui.Result;
+            Ui.ResetFilters();
+            // Arama 250 ms gecikmeyle başlar; yeni sonuç gelene kadar bekle.
+            for (var wait = 0; wait < 300 && !_disposed && (ReferenceEquals(old, Ui.Result) || Ui.IsSearching); wait++) await Task.Delay(50);
+            if (_disposed) return;
+            _hidden = null;
+            if (Ui.GoToEntry(id)) Ui.ClosePanel();
+            else Ui.ShowToast("Kayıt listede bulunamadı; dosyası kaldırılmış olabilir.");
+        }
+        finally
+        {
+            _resetting = false;
+        }
+    }
+
+    private RenderFragment GroupHead(string column, string text) =>
+        Head(column, text, _s.GroupSort, s => _s.GroupSort = s, textFirst: column is "title" or "source" or "status");
+
+    private RenderFragment CallHead(string column, string text) =>
+        Head(column, text, _s.CallSort, s => _s.CallSort = s, textFirst: column == "name");
+
+    private RenderFragment Head(string column, string text, (string Column, bool Desc) sort, Action<(string, bool)> set, bool textFirst)
+    {
+        var on = sort.Column == column;
+        return @<div role="columnheader" aria-sort="@(!on ? "none" : sort.Desc ? "descending" : "ascending")">
+            <button @onclick="() => { set((column, on ? !sort.Desc : !textFirst)); RefreshView(); }">@text@(on ? (sort.Desc ? " ▼" : " ▲") : "")</button>
+        </div>;
+    }
+
+    private static string CallSummary(SlowCallResult r)
+    {
+        var text = $"{Display.Count(r.Measured)} çağrı ölçüldü.";
+        if (r.Ignored > 0)
+        {
+            var parts = new List<string>();
+            if (r.IgnoredWithoutTime > 0) parts.Add($"{Display.Count(r.IgnoredWithoutTime)} zamanı eksik");
+            if (r.IgnoredNegative > 0) parts.Add($"{Display.Count(r.IgnoredNegative)} negatif süreli");
+            text += $" {Display.Count(r.Ignored)} çift yok sayıldı ({string.Join(", ", parts)}).";
+        }
+        if (r.Unpaired > 0) text += $" {Display.Count(r.Unpaired)} eşsiz kayıt süreye katılmadı.";
+        return text;
+    }
+
+    private static string CallName(SlowCall c) =>
+        c.Endpoint is null || c.Endpoint.Contains(c.Operation, StringComparison.OrdinalIgnoreCase) ? c.Endpoint ?? c.Operation : $"{c.Operation} · {c.Endpoint}";
+
+    /// <summary>Dar sütunda sunucu adı yolun ayırt edici kısmını gizlemesin.</summary>
+    private static string ShortSource(string? source)
+    {
+        if (source is null) return "—";
+        int host = source.IndexOf("://", StringComparison.Ordinal);
+        int path = host < 0 ? -1 : source.IndexOf('/', host + 3);
+        return path > 0 && path + 1 < source.Length ? source[path..] : Display.Source(source);
+    }
+
+    private static string Rate(double r) => r == 0 ? "0" : (r * 100).ToString(r < .1 ? "0.0" : "0", Tr);
+    private static string Short(DateTimeOffset? t) => t is { } x ? x.ToLocalTime().ToString("dd.MM HH:mm:ss") : "—";
+    private static string Bool(bool v) => v ? "true" : "false";
+
+    public override void Dispose()
+    {
+        _disposed = true;
+        _cts.Cancel();
+        base.Dispose();
+    }
+}
